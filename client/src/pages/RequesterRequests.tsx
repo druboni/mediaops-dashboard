@@ -242,7 +242,7 @@ export default function RequesterRequests({ app }: { app: App }) {
             <thead>
               <tr className="border-b border-gray-800 text-xs text-gray-500 uppercase tracking-wider">
                 <th className="text-left px-4 py-2.5 font-medium">Request</th>
-                <th className="text-left px-4 py-2.5 font-medium">Where it's at</th>
+                <th className="text-left px-4 py-2.5 font-medium hidden sm:table-cell">Where it's at</th>
                 <th className="text-left px-4 py-2.5 font-medium hidden md:table-cell">Requested by</th>
                 <th className="text-left px-4 py-2.5 font-medium hidden sm:table-cell">Date</th>
               </tr>
@@ -264,10 +264,11 @@ export default function RequesterRequests({ app }: { app: App }) {
                         <div className="min-w-0">
                           <p className="text-white truncate">{t.main}</p>
                           <p className="text-xs text-gray-500 truncate">{t.sub}</p>
+                          <div className="sm:hidden mt-1"><Where r={r} /></div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-2.5"><Where r={r} /></td>
+                    <td className="px-4 py-2.5 hidden sm:table-cell"><Where r={r} /></td>
                     <td className="px-4 py-2.5 text-xs text-gray-400 hidden md:table-cell">{r.username}</td>
                     <td className="px-4 py-2.5 text-xs text-gray-500 hidden sm:table-cell whitespace-nowrap">{timeAgo(r.createdAt)}</td>
                   </tr>
@@ -298,7 +299,7 @@ function Where({ r }: { r: Req }) {
         )}
       </div>
       {(r.issue?.summary || (r.status === 'failed' && r.message)) && (
-        <span className="text-xs text-red-300/90 truncate max-w-[28rem]">
+        <span className="text-xs text-red-300/90 sm:truncate max-w-[28rem]">
           {r.issue ? `${r.issue.album ? `${r.issue.album}: ` : ''}${r.issue.summary}` : r.message}
         </span>
       )}

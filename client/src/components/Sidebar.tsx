@@ -25,10 +25,13 @@ interface NavSection {
   items: NavItem[]
 }
 
-// Pending + failed/stuck requests from a requester's /api/stats (via the dashboard payload).
-function requesterAttention(r: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null | undefined) {
+type RequesterStats = { counts?: { pending?: number; failed?: number }; stages?: { stuck?: number; missing?: number } }
+
+// Requests that need you: pending, failed, stuck (and, for audiobooks, not found
+// yet). The same set as the page's "Needs attention" tab; plain searching isn't counted.
+function requesterAttention(r: RequesterStats | { error: string } | null | undefined) {
   if (!r || 'error' in r) return 0
-  return (r.counts?.pending ?? 0) + (r.attention?.length ?? 0)
+  return (r.counts?.pending ?? 0) + (r.counts?.failed ?? 0) + (r.stages?.stuck ?? 0) + (r.stages?.missing ?? 0)
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -102,8 +105,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   // running its own continuous poll on top of the page's.
   const { data: dashboard } = useQuery<{
     stats?: { pendingRequests: number | null; openIssues: number | null }
-    musicRequests?: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null
-    audiobooks?: { requests?: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null } | null
+    musicRequests?: RequesterStats | { error: string } | null
+    audiobooks?: { requests?: RequesterStats | { error: string } | null } | null
     downloads?: {
       qbittorrent: { active: number } | null
       qbittorrentMam?: { active: number } | null
