@@ -19,6 +19,8 @@ export type ServiceName =
   | 'homeshelfWeb'
   | 'plexampRequester'
   | 'wizarr'
+  | 'mylar'
+  | 'komga'
   | 'slskd'
   | 'soularr'
   | 'huntarr'

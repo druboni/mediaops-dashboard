@@ -1,6 +1,7 @@
 import { requireAuth } from '../middleware/auth.js'
 import { getConfig } from './config.js'
 import { addLog } from '../logBuffer.js'
+import { testMylar } from '../comics.js'
 
 function nzbgetTest(url, key) {
   const sep = (key || '').indexOf(':')
@@ -74,6 +75,12 @@ const TEST_ENDPOINT = {
     : { url: `${url}/health`, headers: {}, expectJson: true },
   slskd:     (url, key) => ({ url: `${url}/api/v0/application`, headers: { 'X-API-Key': key }, expectJson: true }),
   soularr:   (url)      => ({ url: `${url}/`,                     headers: {} }),
+  // With a Komga API key, check it against a route that needs one; without, just reachability.
+  komga:     (url, key) => key
+    ? { url: `${url}/api/v1/libraries`, headers: { 'X-API-Key': key }, expectJson: true }
+    : { url: `${url}/actuator/health`, headers: {}, expectJson: true },
+  // Mylar (PanelDrop) needs an API key plus a login, so it has its own test (server/comics.js).
+  mylar:     () => null,
   huntarr:   (url, key) => ({ url: `${url}/api/v1/system/status`, headers: { 'X-Api-Key': key } }),
   requestrr: (url)      => ({ url: `${url}/`,                     headers: {} }),
   tautulli:  (url, key) => ({ url: `${url}/api/v2?apikey=${encodeURIComponent(key)}&cmd=get_server_info`, headers: {} }),
@@ -90,6 +97,12 @@ export default async function servicesRoutes(fastify) {
 
     const testFn = TEST_ENDPOINT[service]
     if (!testFn) return reply.status(400).send({ error: `Unknown service: ${service}` })
+
+    if (service === 'mylar') {
+      const r = await testMylar(url.replace(/\/$/, ''), apiKey || '')
+      addLog(r.ok ? 'info' : 'error', `[test:mylar] ${r.ok ? 'OK' : r.error}`, { service })
+      return r.ok ? { ok: true, ...(r.note ? { note: r.note } : {}) } : reply.status(502).send({ ok: false, error: r.error })
+    }
 
     const endpoint = testFn(url.replace(/\/$/, ''), apiKey || '')
 

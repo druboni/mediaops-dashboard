@@ -11,6 +11,8 @@ interface ServiceMeta {
   placeholder: string
   keyLabel: string
   splitCreds?: boolean
+  // API key plus a username/password, stored as "apikey:username:password" (Mylar/PanelDrop)
+  keyAndCreds?: boolean
 }
 
 const SERVICE_META: Record<ServiceName, ServiceMeta> = {
@@ -35,6 +37,8 @@ const SERVICE_META: Record<ServiceName, ServiceMeta> = {
   plexampRequester: { label: 'Plexamp Requester', category: 'Requests', placeholder: 'http://192.168.1.x:5065', keyLabel: 'Dashboard API Key (lets MediaOps manage requests)' },
   slskd:       { label: 'slskd (Soulseek)', category: 'Download Clients', placeholder: 'http://192.168.1.x:5030', keyLabel: 'API Key' },
   soularr:     { label: 'Soularr',      category: 'Download Clients', placeholder: 'http://192.168.1.x:8265',  keyLabel: 'API Key (not needed)' },
+  mylar:       { label: 'Mylar (PanelDrop)', category: 'Comics',   placeholder: 'http://192.168.1.x:8090',  keyLabel: 'Mylar API Key', keyAndCreds: true },
+  komga:       { label: 'Komga',        category: 'Comics',           placeholder: 'http://192.168.1.x:25600', keyLabel: 'API Key (optional: counts, recent books, trash)' },
   wizarr:      { label: 'Wizarr',       category: 'Utilities',        placeholder: 'http://192.168.1.x:5690',  keyLabel: 'API Key (optional, shows the version)' },
   huntarr:     { label: 'Huntarr',      category: 'Utilities',        placeholder: 'http://192.168.1.x:9705',  keyLabel: 'API Key' },
   requestrr:   { label: 'Requestrr',    category: 'Utilities',        placeholder: 'http://192.168.1.x:4545',  keyLabel: 'API Key' },
@@ -47,6 +51,7 @@ const CATEGORY_ORDER = [
   'Requests',
   'Download Clients',
   'Audiobooks',
+  'Comics',
   'Indexers',
   'Utilities',
 ]
@@ -184,8 +189,10 @@ export default function Settings() {
     setTestError((prev) => ({ ...prev, [name]: '' }))
     try {
       const svc = services[name]
-      await api.post(`/services/${name}/test`, { url: svc.url, apiKey: svc.apiKey })
+      const res = await api.post(`/services/${name}/test`, { url: svc.url, apiKey: svc.apiKey })
       setTestStatus((prev) => ({ ...prev, [name]: 'ok' }))
+      // A pass can come with advice (Mylar: key fine, but no login for the stats).
+      if (res.data?.note) setTestError((prev) => ({ ...prev, [name]: res.data.note }))
     } catch (err: unknown) {
       setTestStatus((prev) => ({ ...prev, [name]: 'error' }))
       const msg =
@@ -996,6 +1003,13 @@ function ServiceCard({
     onApiKey(parsedUsername + ':' + p)
   }
 
+  // For key-and-login services (Mylar/PanelDrop): "apikey:username:password"
+  const kc = (config.apiKey || '').split(':')
+  const kcKey = kc[0] || ''
+  const kcUser = kc[1] || ''
+  const kcPass = kc.slice(2).join(':')
+  const setKc = (k: string, u: string, p: string) => onApiKey(u || p ? `${k}:${u}:${p}` : k)
+
   return (
     <div
       className={`bg-gray-900 border rounded-lg p-4 transition-all ${
@@ -1017,7 +1031,55 @@ function ServiceCard({
             className="input w-full"
           />
 
-          {meta.splitCreds ? (
+          {meta.keyAndCreds ? (
+            <>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={keyVisible ? 'text' : 'password'}
+                    placeholder={meta.keyLabel}
+                    value={kcKey}
+                    onChange={(e) => setKc(e.target.value.replace(/:/g, '').trim(), kcUser, kcPass)}
+                    className="input w-full pr-12"
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    onClick={onToggleKey}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-gray-500 hover:text-gray-300"
+                  >
+                    {keyVisible ? 'hide' : 'show'}
+                  </button>
+                </div>
+                <button
+                  onClick={onTest}
+                  disabled={status === 'testing' || !config.url}
+                  className="bg-gray-700 hover:bg-gray-600 disabled:opacity-40 text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap"
+                >
+                  {status === 'testing' ? 'Testing…' : 'Test'}
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="PanelDrop username"
+                  value={kcUser}
+                  onChange={(e) => setKc(kcKey, e.target.value.replace(/:/g, ''), kcPass)}
+                  className="input flex-1 min-w-0"
+                  autoComplete="off"
+                />
+                <input
+                  type={keyVisible ? 'text' : 'password'}
+                  placeholder="PanelDrop password"
+                  value={kcPass}
+                  onChange={(e) => setKc(kcKey, kcUser, e.target.value)}
+                  className="input flex-1 min-w-0"
+                  autoComplete="new-password"
+                />
+              </div>
+              <p className="text-[11px] text-gray-600">An admin login also shows downloads stuck after finishing. Without a login, only up/down is checked.</p>
+            </>
+          ) : meta.splitCreds ? (
             <>
               <div className="flex gap-2">
                 <input
@@ -1083,7 +1145,7 @@ function ServiceCard({
           )}
 
           {status === 'ok' && (
-            <p className="text-green-400 text-xs">Connected successfully</p>
+            <p className="text-green-400 text-xs">Connected successfully{error && <span className="text-gray-400"> — {error}</span>}</p>
           )}
           {status === 'error' && (
             <p className="text-red-400 text-xs">{error}</p>

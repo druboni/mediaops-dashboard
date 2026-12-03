@@ -53,6 +53,8 @@ const DEFAULT_CONFIG = {
     slskd:       { enabled: false, url: '', apiKey: '' },
     soularr:     { enabled: false, url: '', apiKey: '' },
     wizarr:      { enabled: false, url: '', apiKey: '' },
+    mylar:       { enabled: false, url: '', apiKey: '' },
+    komga:       { enabled: false, url: '', apiKey: '' },
     huntarr:     { enabled: false, url: '', apiKey: '' },
     requestrr:   { enabled: false, url: '', apiKey: '' },
     tautulli:    { enabled: false, url: '', apiKey: '' },

@@ -44,6 +44,25 @@ interface DashboardData {
   }[]
   musicRequests?: MusicRequests | { error: string } | null
   audiobooks?: Audiobooks | null
+  comics?: Comics | null
+}
+
+// Mylar (PanelDrop) and Komga, from server/comics.js getComics.
+interface Comics {
+  mylar: {
+    series: number; pausedSeries: number
+    wanted: { series: string; issue: string; year: string | null; date: string | null }[]
+    grabbedDay: number; grabbedWeek: number; snatchedPending: number
+    recent: { series: string; issue: string; date: string }[]
+    stoppedQueues: string[]; stranded: number | null
+  } | { error: string } | null
+  komga: {
+    libraries: { id: string; name: string; unavailable: boolean }[]
+    series: number | null; books: number | null; broken: number | null; trash: number | null
+    recent: { series: string; title: string; number: string | null; date: string }[]
+  } | { error: string } | null
+  panelUrl: string | null
+  komgaUrl: string | null
 }
 
 // Audiobook Requester's /api/stats plus Listenarr's wanted books and who's
@@ -144,6 +163,7 @@ const SERVICE_LABELS: Partial<Record<ServiceName, string>> = {
   audiobookshelfDemo: 'Audiobookshelf (Demo)', homeshelfWeb: 'Homeshelf Web',
   plexampRequester: 'Plexamp Requester', wizarr: 'Wizarr',
   slskd: 'slskd', soularr: 'Soularr',
+  mylar: 'Mylar (PanelDrop)', komga: 'Komga',
 }
 
 // ── Hooks ──────────────────────────────────────────────────────────────
@@ -360,6 +380,7 @@ export default function Dashboard() {
           {data.stats.albums  != null && <StatCard label="Albums"  value={data.stats.albums} />}
           {data.stats.tracks  != null && <StatCard label="Tracks"  value={data.stats.tracks} />}
           {data.audiobooks?.books != null && <StatCard label="Audiobooks" value={data.audiobooks.books} />}
+          {data.comics?.komga && !('error' in data.comics.komga) && data.comics.komga.books != null && <StatCard label="Comics" value={data.comics.komga.books} />}
           <StatCard label="Streams"  value={data.stats.plexStreams}      highlight={!!data.stats.plexStreams} />
           <StatCard label="Requests" value={data.stats.pendingRequests}  highlight={!!data.stats.pendingRequests} />
           <StatCard label="Issues"   value={data.stats.openIssues}       highlight={!!data.stats.openIssues} />
@@ -446,6 +467,9 @@ export default function Dashboard() {
 
       {/* Audiobook requests + Listenarr wanted */}
       {data.audiobooks && (data.audiobooks.requests || data.audiobooks.wanted.length > 0) && <AudiobooksSection data={data.audiobooks} />}
+
+      {/* Comics: Mylar (PanelDrop) wanted + downloads, Komga library health */}
+      {data.comics && <ComicsSection data={data.comics} />}
 
       {/* Reported Issues — someone told us something is broken */}
       {data.openIssues.length > 0 && (
@@ -727,6 +751,98 @@ function AudiobooksSection({ data }: { data: Audiobooks }) {
           {rows.length > 6 && (
             <button onClick={() => setShowAll((v) => !v)} className="w-full px-4 py-2 text-xs text-gray-500 hover:text-white text-left">
               {showAll ? 'Show fewer' : `Show ${rows.length - 6} more`}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ComicsSection({ data }: { data: Comics }) {
+  const [showAll, setShowAll] = useState(false)
+  const mylar = data.mylar && !('error' in data.mylar) ? data.mylar : null
+  const komga = data.komga && !('error' in data.komga) ? data.komga : null
+  const errors = [
+    data.mylar && 'error' in data.mylar ? `Mylar: ${data.mylar.error}` : null,
+    data.komga && 'error' in data.komga ? `Komga: ${data.komga.error}` : null,
+  ].filter(Boolean) as string[]
+  const alerts = [
+    ...(mylar?.stoppedQueues.length ? [`Mylar's ${mylar.stoppedQueues.join(', ')} ${mylar.stoppedQueues.length > 1 ? 'have' : 'has'} stopped. Searches or imports won't run until Mylar restarts.`] : []),
+    ...(mylar?.stranded ? [`${mylar.stranded} finished download${mylar.stranded > 1 ? 's' : ''} never made it into the library. Open PanelDrop → Activity to process ${mylar.stranded > 1 ? 'them' : 'it'}.`] : []),
+    ...(komga?.libraries.filter((l) => l.unavailable).map((l) => `Komga can't reach the ${l.name} library folder.`) ?? []),
+  ]
+  const tiles: [string, number | null | undefined, string?][] = [
+    ...(mylar ? [
+      ['Series', mylar.series],
+      ['Wanted', mylar.wanted.length, 'text-yellow-400'],
+      ['Downloading', mylar.snatchedPending, 'text-green-400'],
+      ['Got today', mylar.grabbedDay],
+      ['Got 7 days', mylar.grabbedWeek],
+      ...(mylar.stranded != null ? [['Stuck', mylar.stranded, 'text-red-400']] : []),
+    ] as [string, number, string?][] : []),
+    ...(komga ? [
+      ['In Komga', komga.books],
+      ['Unreadable', komga.broken, 'text-red-400'],
+      ['In trash', komga.trash, 'text-yellow-400'],
+    ] as [string, number | null, string?][] : []),
+  ].filter(([, n]) => n != null)
+  const ago = (iso: string) => {
+    const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000)
+    return d < 1 ? 'today' : `${d}d`
+  }
+  // Fresh downloads first (Mylar's history, else Komga's newest books), then what's still wanted.
+  const rows = [
+    ...(mylar
+      ? mylar.recent.slice(0, 5).map((r, i) => ({ key: `g${i}`, badge: ['Got', 'bg-green-900/60 text-green-300'], title: `${r.series} #${r.issue}`, sub: null as string | null, right: ago(r.date) }))
+      : (komga?.recent ?? []).slice(0, 5).map((b, i) => ({ key: `k${i}`, badge: ['New', 'bg-green-900/60 text-green-300'], title: b.number ? `${b.series} #${b.number}` : b.title, sub: null as string | null, right: ago(b.date) }))),
+    ...(mylar?.wanted ?? []).map((w, i) => ({
+      key: `w${i}`, badge: ['Wanted', 'bg-gray-800 text-gray-400'],
+      title: `${w.series}${w.year ? ` (${w.year})` : ''} #${w.issue}`,
+      sub: w.date ? `Out ${w.date}` : null, right: '',
+    })),
+  ]
+  const shown = showAll ? rows : rows.slice(0, 8)
+  if (!tiles.length && !rows.length && !errors.length && !alerts.length) return null
+  return (
+    <section className="mb-8">
+      <div className="flex items-baseline justify-between">
+        <h2 className="section-label">Comics</h2>
+        <span className="text-xs text-gray-600">
+          {data.panelUrl && <a href={data.panelUrl} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">PanelDrop</a>}
+          {data.panelUrl && data.komgaUrl && ' · '}
+          {data.komgaUrl && <a href={data.komgaUrl} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">Komga</a>}
+        </span>
+      </div>
+      {errors.map((e) => <p key={e} className="bg-gray-900 border border-gray-800 rounded-lg px-4 py-2 mb-3 text-xs text-red-400">{e}</p>)}
+      {alerts.map((a) => <p key={a} className="bg-gray-900 border border-red-900/60 rounded-lg px-4 py-2 mb-3 text-xs text-red-300">{a}</p>)}
+      {tiles.length > 0 && (
+        <div className="grid gap-2 mb-3 grid-cols-3 sm:grid-cols-5 lg:grid-cols-9">
+          {tiles.map(([label, n, color]) => (
+            <div key={label} className="bg-gray-900 border border-gray-800 rounded-lg px-2 sm:px-3 py-2 min-w-0">
+              <p className={`text-lg sm:text-xl font-bold tabular-nums ${n && color ? color : 'text-white'}`}>{(n ?? 0).toLocaleString()}</p>
+              <p className="text-[10px] sm:text-[11px] text-gray-500 truncate">{label}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+          {shown.map((r) => (
+            <div key={r.key} className="px-4 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`text-[10px] shrink-0 px-1.5 py-0.5 rounded font-medium ${r.badge[1]}`}>{r.badge[0]}</span>
+                <div className="min-w-0">
+                  <p className="text-sm text-white truncate">{r.title}</p>
+                  {r.sub && <p className="text-xs text-gray-500 truncate">{r.sub}</p>}
+                </div>
+              </div>
+              {r.right && <span className="text-xs text-gray-600 shrink-0">{r.right}</span>}
+            </div>
+          ))}
+          {rows.length > 8 && (
+            <button onClick={() => setShowAll((v) => !v)} className="w-full px-4 py-2 text-xs text-gray-500 hover:text-white text-left">
+              {showAll ? 'Show fewer' : `Show ${rows.length - 8} more`}
             </button>
           )}
         </div>
