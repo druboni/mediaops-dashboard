@@ -610,7 +610,7 @@ function MusicRequestsSection({ data }: { data: MusicRequests | { error: string 
     <section className="mb-8">
       <div className="flex items-baseline justify-between">
         <h2 className="section-label">Music Requests</h2>
-        <span className="text-xs text-gray-600">{data.total.toLocaleString()} total</span>
+        <span className="text-xs text-gray-600">{data.total.toLocaleString()} total · <Link to="/requests/music" className="text-blue-400 hover:text-blue-300">Manage</Link></span>
       </div>
       <div className="grid grid-cols-4 lg:grid-cols-8 gap-2 mb-3">
         {tiles.map(([label, n, color]) => (
@@ -697,7 +697,7 @@ function AudiobooksSection({ data }: { data: Audiobooks }) {
     <section className="mb-8">
       <div className="flex items-baseline justify-between">
         <h2 className="section-label">Audiobooks</h2>
-        {req && <span className="text-xs text-gray-600">{req.total.toLocaleString()} requests</span>}
+        {req && <span className="text-xs text-gray-600">{req.total.toLocaleString()} requests · <Link to="/requests/audiobooks" className="text-blue-400 hover:text-blue-300">Manage</Link></span>}
       </div>
       {reqError && <p className="bg-gray-900 border border-gray-800 rounded-lg px-4 py-2 mb-3 text-xs text-red-400">Audiobook Requester: {reqError}</p>}
       <div className={`grid gap-2 mb-3 ${req ? 'grid-cols-4 lg:grid-cols-8' : 'grid-cols-4'}`}>

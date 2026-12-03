@@ -7,7 +7,7 @@ import type { ServiceName, QuickLink } from '../types'
 
 declare const __APP_VERSION__: string
 
-type BadgeKey = 'activeDownloads' | 'pendingRequests' | 'openIssues' | 'failingIndexers'
+type BadgeKey = 'activeDownloads' | 'pendingRequests' | 'openIssues' | 'failingIndexers' | 'musicAttention' | 'audiobookAttention'
 
 interface NavItem {
   label: string
@@ -23,6 +23,12 @@ interface NavItem {
 interface NavSection {
   label: string
   items: NavItem[]
+}
+
+// Pending + failed/stuck requests from a requester's /api/stats (via the dashboard payload).
+function requesterAttention(r: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null | undefined) {
+  if (!r || 'error' in r) return 0
+  return (r.counts?.pending ?? 0) + (r.attention?.length ?? 0)
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -41,6 +47,8 @@ const NAV_SECTIONS: NavSection[] = [
     label: 'Requests',
     items: [
       { label: 'Requests', path: '/requests', service: 'overseerr', badges: ['pendingRequests', 'openIssues'] },
+      { label: 'Music Requests', path: '/requests/music', service: 'plexampRequester', badges: ['musicAttention'] },
+      { label: 'Audiobook Requests', path: '/requests/audiobooks', service: 'audiobookRequester', badges: ['audiobookAttention'] },
     ],
   },
   {
@@ -94,6 +102,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   // running its own continuous poll on top of the page's.
   const { data: dashboard } = useQuery<{
     stats?: { pendingRequests: number | null; openIssues: number | null }
+    musicRequests?: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null
+    audiobooks?: { requests?: { counts?: { pending?: number }; attention?: unknown[] } | { error: string } | null } | null
     downloads?: {
       qbittorrent: { active: number } | null
       qbittorrentMam?: { active: number } | null
@@ -103,7 +113,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   }>({
     queryKey: ['dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data,
-    enabled: (['overseerr', 'qbittorrent', 'qbittorrentMam', 'nzbget', 'nzbgetMusic'] as const).some((s) => enabledServices.includes(s)),
+    enabled: (['overseerr', 'qbittorrent', 'qbittorrentMam', 'nzbget', 'nzbgetMusic', 'plexampRequester', 'audiobookRequester'] as const).some((s) => enabledServices.includes(s)),
     staleTime: 30_000,
   })
 
@@ -123,6 +133,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
     pendingRequests: dashboard?.stats?.pendingRequests ?? 0,
     openIssues: dashboard?.stats?.openIssues ?? 0,
     failingIndexers: health?.indexerStatus?.length ?? 0,
+    musicAttention: requesterAttention(dashboard?.musicRequests),
+    audiobookAttention: requesterAttention(dashboard?.audiobooks?.requests),
   }
 
   const BADGE_TONE: Record<BadgeKey, 'red' | 'amber' | 'blue'> = {
@@ -130,6 +142,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
     pendingRequests: 'amber',  // needs a decision from you
     openIssues: 'red',         // someone reported something broken
     failingIndexers: 'red',    // an indexer stopped working
+    musicAttention: 'amber',   // pending, failed or stuck music requests
+    audiobookAttention: 'amber',
   }
 
   const BADGE_LABEL: Record<BadgeKey, string> = {
@@ -137,6 +151,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
     pendingRequests: 'pending request',
     openIssues: 'open issue',
     failingIndexers: 'failing indexer',
+    musicAttention: 'request needing attention',
+    audiobookAttention: 'request needing attention',
   }
 
   const badgesFor = (item: NavItem): Badge[] =>

@@ -14,6 +14,7 @@ const Downloads   = lazy(() => import('./pages/Downloads'))
 const Movies      = lazy(() => import('./pages/Movies'))
 const TVShows     = lazy(() => import('./pages/TVShows'))
 const Requests    = lazy(() => import('./pages/Requests'))
+const RequesterRequests = lazy(() => import('./pages/RequesterRequests'))
 const Indexers    = lazy(() => import('./pages/Indexers'))
 const ArrManage   = lazy(() => import('./pages/ArrManage'))
 const Music       = lazy(() => import('./pages/Music'))
@@ -74,6 +75,8 @@ function AppRoutes() {
         <Route path="movies" element={<Suspense fallback={<RouteFallback />}><Movies /></Suspense>} />
         <Route path="tv" element={<Suspense fallback={<RouteFallback />}><TVShows /></Suspense>} />
         <Route path="requests" element={<Suspense fallback={<RouteFallback />}><Requests /></Suspense>} />
+        <Route path="requests/music" element={<Suspense fallback={<RouteFallback />}><RequesterRequests key="music" app="music" /></Suspense>} />
+        <Route path="requests/audiobooks" element={<Suspense fallback={<RouteFallback />}><RequesterRequests key="audiobooks" app="audiobooks" /></Suspense>} />
         <Route path="indexers" element={<Suspense fallback={<RouteFallback />}><Indexers /></Suspense>} />
         <Route path="arr-manage" element={<Suspense fallback={<RouteFallback />}><ArrManage /></Suspense>} />
         <Route path="music" element={<Suspense fallback={<RouteFallback />}><Music /></Suspense>} />

@@ -13,6 +13,7 @@ import downloadsRoutes from './routes/downloads.js'
 import proxyRoutes from './routes/proxy.js'
 import logsRoutes from './routes/logs.js'
 import overseerrRoutes from './routes/overseerr.js'
+import requestersRoutes from './routes/requesters.js'
 import healthRoutes from './routes/health.js'
 import systemRoutes from './routes/system.js'
 import searchRoutes from './routes/search.js'
@@ -57,6 +58,7 @@ await fastify.register(downloadsRoutes, { prefix: '/api/downloads' })
 await fastify.register(proxyRoutes, { prefix: '/api/proxy' })
 await fastify.register(logsRoutes, { prefix: '/api/logs' })
 await fastify.register(overseerrRoutes, { prefix: '/api/overseerr' })
+await fastify.register(requestersRoutes, { prefix: '/api/requesters' })
 await fastify.register(healthRoutes, { prefix: '/api/health' })
 await fastify.register(systemRoutes, { prefix: '/api/system' })
 await fastify.register(searchRoutes, { prefix: '/api/search' })
