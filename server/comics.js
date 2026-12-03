@@ -216,7 +216,21 @@ export async function getKomgaHealth(url, key) {
     const info = await fetchJson(`${url}/actuator/info`, { headers: { 'X-API-Key': key } })
     version = info.ok ? info.data?.build?.version ?? null : null
   }
+  if (!version) version = await komgaDocsVersion(url)
   return { health: { ok: true, ...(version ? { version } : {}) } }
+}
+
+// Without an API key, the version still shows in Komga's public OpenAPI
+// document (/v3/api-docs, info.version). It's a few hundred KB, so fetch it
+// at most every 6 hours, and again soon after a failure.
+const docsVersions = new Map()
+async function komgaDocsVersion(url) {
+  const hit = docsVersions.get(url)
+  if (hit && Date.now() < hit.until) return hit.version
+  const r = await fetchJson(`${url}/v3/api-docs`, {}, 15_000)
+  const version = r.ok && typeof r.data?.info?.version === 'string' ? r.data.info.version : null
+  docsVersions.set(url, { version, until: Date.now() + (version ? 6 * 3_600_000 : 300_000) })
+  return version
 }
 
 async function getKomgaStats(url, key) {
