@@ -21,7 +21,7 @@ const SERVICE_META: Record<ServiceName, ServiceMeta> = {
   radarr:      { label: 'Radarr',       category: 'Media Management', placeholder: 'http://192.168.1.x:7878',  keyLabel: 'API Key' },
   lidarr:      { label: 'Lidarr',       category: 'Media Management', placeholder: 'http://192.168.1.x:8686',  keyLabel: 'API Key' },
   bazarr:      { label: 'Bazarr',       category: 'Media Management', placeholder: 'http://192.168.1.x:6767',  keyLabel: 'API Key' },
-  overseerr:   { label: 'Overseerr',    category: 'Requests',         placeholder: 'http://192.168.1.x:5055',  keyLabel: 'API Key' },
+  overseerr:   { label: 'Marquee',      category: 'Requests',         placeholder: 'http://192.168.1.x:5067',  keyLabel: 'API Key' },
   prowlarr:    { label: 'Prowlarr',     category: 'Indexers',         placeholder: 'http://192.168.1.x:9696',  keyLabel: 'API Key' },
   jackett:     { label: 'Jackett',      category: 'Indexers',         placeholder: 'http://192.168.1.x:9117',  keyLabel: 'API Key' },
   qbittorrent: { label: 'qBittorrent',  category: 'Download Clients', placeholder: 'http://192.168.1.x:8080',  keyLabel: 'Username', splitCreds: true },
@@ -670,13 +670,13 @@ export default function Settings() {
           )}
         </div>
 
-        {/* Overseerr issue reports */}
+        {/* Marquee issue reports */}
         <div className="bg-gray-900 border border-gray-800 rounded-lg p-4 space-y-3 mt-3">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm text-white font-medium mb-0.5">Notify on reported issues</p>
               <p className="text-xs text-gray-500">
-                Fires when someone reports a problem in Overseerr — new issues, comments, and resolutions
+                Fires when someone reports a problem in Marquee — new issues, comments, and resolutions
               </p>
             </div>
             <Toggle
@@ -688,14 +688,14 @@ export default function Settings() {
           {notifications.issueReportedEnabled && notifications.webhookSecret && (
             <div>
               <p className="text-xs text-gray-500 mb-1">
-                Add this as a Webhook notification agent in Overseerr
+                Add this as the webhook in Marquee (Settings → Notifications → Webhook)
                 (Settings → Notifications → Webhook), with the Issue triggers enabled:
               </p>
               <code className="block text-xs bg-black/40 border border-gray-800 rounded px-2 py-1.5 text-gray-300 break-all">
                 {window.location.origin}/api/webhooks/issue/{notifications.webhookSecret}
               </code>
               <p className="text-xs text-gray-600 mt-1">
-                Leave Overseerr's default JSON payload as-is. Open issues also appear on the Dashboard and in
+                Leave Marquee's default JSON payload as-is. Open issues also appear on the Dashboard and in
                 the media detail panel without this — the webhook is only for push notifications.
               </p>
             </div>

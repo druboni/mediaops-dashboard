@@ -155,7 +155,7 @@ function timeAgo(dateStr: string): string {
 
 const SERVICE_LABELS: Partial<Record<ServiceName, string>> = {
   plex: 'Plex', sonarr: 'Sonarr', radarr: 'Radarr', lidarr: 'Lidarr',
-  bazarr: 'Bazarr', overseerr: 'Overseerr', prowlarr: 'Prowlarr',
+  bazarr: 'Bazarr', overseerr: 'Marquee', prowlarr: 'Prowlarr',
   jackett: 'Jackett', qbittorrent: 'qBittorrent', nzbget: 'NZBGet', nzbgetMusic: 'NZBGet (Music)',
   huntarr: 'Huntarr', requestrr: 'Requestrr', tautulli: 'Tautulli',
   qbittorrentMam: 'qBittorrent (MAM)', listenarr: 'Listenarr', listenarrMam: 'Listenarr (MAM)',

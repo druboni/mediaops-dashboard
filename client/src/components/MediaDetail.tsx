@@ -590,7 +590,7 @@ export default function MediaDetail({
           </Section>
         )}
 
-        {/* Overseerr request provenance */}
+        {/* Marquee request provenance */}
         {request.available && (request.requests ?? []).length > 0 && (
           <Section label="Requested By">
             <div className="space-y-1">

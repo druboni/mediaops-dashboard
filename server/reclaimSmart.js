@@ -274,7 +274,7 @@ export async function performAction({ action, unit, kind, arrId, seasonNumber, m
     const exclusion = kind === 'movie' ? 'addImportExclusion=true' : 'addImportListExclusion=true'
     await arr(svc, 'DELETE', `/api/v3/${path}/${arrId}?deleteFiles=true&${exclusion}`, undefined, 120000)
     const cleared = await clearOverseerr(overseerr, mediaId)
-    return { done: `Deleted with files, excluded from re-adding${cleared ? ', Overseerr request cleared' : ''}` }
+    return { done: `Deleted with files, excluded from re-adding${cleared ? ', Marquee request cleared' : ''}` }
   }
 
   if (action === 'downgrade') {

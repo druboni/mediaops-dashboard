@@ -198,7 +198,7 @@ function ConfirmDelete({
           {variant === 'delete' ? (
             <p className="text-sm text-gray-400">
               Whole titles are removed from Radarr/Sonarr <span className="text-red-400">and their files deleted</span>,
-              with an import-list exclusion so they don't come back, and their Overseerr request cleared so they can be
+              with an import-list exclusion so they don't come back, and their Marquee request cleared so they can be
               requested again. Seasons have their files deleted and the season unmonitored. It cannot be undone.
             </p>
           ) : (
@@ -565,7 +565,7 @@ export default function Reclaim() {
           </span>
         )}
         {lens === 'recommended' && data && !data.sources.overseerr && (
-          <span className="text-gray-600"> Connect Overseerr to factor in who requested what.</span>
+          <span className="text-gray-600"> Connect Marquee to factor in who requested what.</span>
         )}
       </p>
 

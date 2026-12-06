@@ -461,7 +461,7 @@ export default function Requests() {
     return (
       <div className="p-6">
         <h1 className="text-2xl font-bold text-white mb-4">Requests</h1>
-        <p className="text-gray-500">Enable Overseerr in Settings to manage requests.</p>
+        <p className="text-gray-500">Enable Marquee in Settings to manage requests.</p>
       </div>
     )
   }

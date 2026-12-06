@@ -155,7 +155,7 @@ export default async function servicesRoutes(fastify) {
   fastify.post('/overseerr/requests/:id/approve', async (request, reply) => {
     const config = await getConfig()
     const svc = config.services.overseerr
-    if (!svc?.enabled) return reply.status(400).send({ error: 'Overseerr not enabled' })
+    if (!svc?.enabled) return reply.status(400).send({ error: 'Marquee not enabled' })
 
     try {
       const url = svc.url.replace(/\/$/, '')
@@ -174,7 +174,7 @@ export default async function servicesRoutes(fastify) {
   fastify.post('/overseerr/requests/:id/decline', async (request, reply) => {
     const config = await getConfig()
     const svc = config.services.overseerr
-    if (!svc?.enabled) return reply.status(400).send({ error: 'Overseerr not enabled' })
+    if (!svc?.enabled) return reply.status(400).send({ error: 'Marquee not enabled' })
 
     try {
       const url = svc.url.replace(/\/$/, '')

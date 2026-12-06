@@ -8,7 +8,7 @@ async function callOverseerr(svc, path, params = {}) {
     headers: { 'X-Api-Key': svc.apiKey, Accept: 'application/json' },
     signal: AbortSignal.timeout(10000),
   })
-  if (!res.ok) throw new Error(`Overseerr ${res.status}`)
+  if (!res.ok) throw new Error(`Marquee ${res.status}`)
   return res.json()
 }
 
@@ -88,7 +88,7 @@ export default async function overseerrRoutes(fastify) {
   fastify.get('/requests', async (request, reply) => {
     const config = await getConfig()
     const svc = config.services?.overseerr
-    if (!svc?.enabled) return reply.status(400).send({ error: 'Overseerr not enabled' })
+    if (!svc?.enabled) return reply.status(400).send({ error: 'Marquee not enabled' })
 
     const { filter = 'all', take = 25, skip = 0, sort = 'added' } = request.query
     let data
@@ -105,7 +105,7 @@ export default async function overseerrRoutes(fastify) {
   fastify.get('/issues', async (request, reply) => {
     const config = await getConfig()
     const svc = config.services?.overseerr
-    if (!svc?.enabled) return reply.status(400).send({ error: 'Overseerr not enabled' })
+    if (!svc?.enabled) return reply.status(400).send({ error: 'Marquee not enabled' })
 
     const { take = 50, skip = 0, filter = 'open', sort = 'added' } = request.query
     let data
@@ -122,7 +122,7 @@ export default async function overseerrRoutes(fastify) {
   fastify.post('/request', async (request, reply) => {
     const config = await getConfig()
     const svc = config.services?.overseerr
-    if (!svc?.enabled) return reply.status(400).send({ error: 'Overseerr not enabled' })
+    if (!svc?.enabled) return reply.status(400).send({ error: 'Marquee not enabled' })
 
     const { mediaType, tmdbId, is4k = false } = request.body ?? {}
     if (!mediaType || !tmdbId) return reply.status(400).send({ error: 'mediaType and tmdbId required' })
@@ -143,7 +143,7 @@ export default async function overseerrRoutes(fastify) {
         signal: AbortSignal.timeout(10000),
       })
       const json = await res.json().catch(() => ({}))
-      if (!res.ok) return reply.status(res.status).send({ error: json.message || `Overseerr ${res.status}` })
+      if (!res.ok) return reply.status(res.status).send({ error: json.message || `Marquee ${res.status}` })
       return { ok: true, request: json }
     } catch (err) {
       return reply.status(502).send({ error: err.message })

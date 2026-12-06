@@ -13,7 +13,7 @@ interface SearchResult {
   partialPlex?: boolean  // some episodes present, not all (shows only)
   monitored?: boolean    // tracked by arr but not yet downloaded
   seasons?: number | null
-  type?: string | null   // mediaType for Overseerr results ('movie' | 'tv')
+  type?: string | null   // mediaType for Marquee results ('movie' | 'tv')
 }
 
 interface SearchResults {
@@ -29,7 +29,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'movies',   label: 'Movies' },
   { key: 'shows',    label: 'TV Shows' },
   { key: 'artists',  label: 'Music' },
-  { key: 'requests', label: 'Overseerr' },
+  { key: 'requests', label: 'Marquee' },
 ]
 
 type ReqState = 'idle' | 'loading' | 'done' | 'error'
@@ -106,7 +106,7 @@ export default function Search() {
     <div className="p-6 max-w-5xl">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-white mb-1">Search</h1>
-        <p className="text-sm text-gray-500">Search across Radarr, Sonarr, Lidarr, and Overseerr</p>
+        <p className="text-sm text-gray-500">Search across Radarr, Sonarr, Lidarr, and Marquee</p>
       </div>
 
       {/* Search bar */}
