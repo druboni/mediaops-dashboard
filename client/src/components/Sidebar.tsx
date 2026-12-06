@@ -4,6 +4,11 @@ import api from '../services/api'
 import { useConfig } from '../store/config'
 import { useAuth } from '../store/auth'
 import type { ServiceName, QuickLink } from '../types'
+import {
+  Activity, BarChart3, CalendarDays, Captions, Clapperboard, Crosshair, Download, ExternalLink, Film,
+  Headphones, History, Inbox, LayoutDashboard, Library, ListMusic, LogOut, Music, Radar, Recycle,
+  ScrollText, Search, Server, Settings, SlidersHorizontal, Target, Tv, type LucideIcon,
+} from 'lucide-react'
 
 declare const __APP_VERSION__: string
 
@@ -23,6 +28,33 @@ interface NavItem {
 interface NavSection {
   label: string
   items: NavItem[]
+}
+
+// One icon per page, keyed by route.
+const ICONS: Record<string, LucideIcon> = {
+  '/': LayoutDashboard,
+  '/calendar': CalendarDays,
+  '/movies': Film,
+  '/tv': Tv,
+  '/music': Music,
+  '/plex': Library,
+  '/subtitles': Captions,
+  '/requests': Inbox,
+  '/requests/music': ListMusic,
+  '/requests/audiobooks': Headphones,
+  '/downloads': Download,
+  '/indexers': Radar,
+  '/arr-manage': SlidersHorizontal,
+  '/wanted': Target,
+  '/reclaim': Recycle,
+  '/history': History,
+  '/stats': BarChart3,
+  '/hunt': Crosshair,
+  '/activity': Activity,
+  '/search': Search,
+  '/system': Server,
+  '/settings': Settings,
+  '/logs': ScrollText,
 }
 
 type RequesterStats = { counts?: { pending?: number; failed?: number }; stages?: { stuck?: number; missing?: number } }
@@ -173,29 +205,49 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
   return (
     <aside
       className={`
-        w-56 bg-gray-900 border-r border-gray-800 flex flex-col h-screen fixed left-0 top-0 z-50
+        app-sidebar w-60 bg-gray-900 border-r border-gray-800 flex flex-col h-screen fixed left-0 top-0 z-50
         transition-transform duration-200 ease-in-out
         ${open ? 'translate-x-0' : '-translate-x-full'}
         lg:translate-x-0
       `}
     >
-      <div className="px-4 py-5 border-b border-gray-800">
-        <div className="flex items-baseline gap-2">
-          <span className="text-white font-bold text-lg tracking-tight">MediaOps</span>
-          <span className="text-gray-700 text-xs tabular-nums">v{__APP_VERSION__}</span>
+      <div className="px-4 pt-5 pb-4">
+        <div className="flex items-center gap-2.5">
+          <span className="app-logo grid place-items-center w-8 h-8 rounded-lg bg-blue-600 text-white shrink-0">
+            <Clapperboard className="w-[18px] h-[18px]" strokeWidth={2} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-white font-semibold text-[15px] tracking-tight">MediaOps</span>
+              <span className="text-gray-500 text-[10px] tabular-nums">v{__APP_VERSION__}</span>
+            </div>
+            <p className="text-gray-500 text-[11px] leading-tight">developed by Brian</p>
+          </div>
         </div>
-        <p className="text-gray-600 text-xs mt-0.5">developed by Brian</p>
+
+        <Link
+          to="/search"
+          onClick={onClose}
+          className={`app-search mt-4 flex items-center gap-2 w-full rounded-lg border px-3 py-2 text-sm transition-colors ${
+            isActive('/search')
+              ? 'border-blue-500/60 bg-gray-800 text-white'
+              : 'border-gray-800 bg-gray-950/60 text-gray-500 hover:text-gray-300 hover:border-gray-700'
+          }`}
+        >
+          <Search className="w-4 h-4 shrink-0" />
+          <span>Search…</span>
+        </Link>
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-2">
+      <nav className="flex-1 overflow-y-auto pb-3">
         <NavLink path="/" label="Dashboard" active={isActive('/')} onNavigate={onClose} />
 
         {NAV_SECTIONS.map((section) => {
           const visible = section.items.filter(isVisible)
           if (!visible.length) return null
           return (
-            <div key={section.label} className="mt-4">
-              <p className="px-4 py-1 text-xs font-semibold text-gray-500 uppercase tracking-wider">
+            <div key={section.label} className="mt-3">
+              <p className="px-5 pb-1 text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
                 {section.label}
               </p>
               {visible.map((item) => (
@@ -214,8 +266,8 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
 
         {/* Custom quick links */}
         {links.length > 0 && (
-          <div className="mt-4">
-            <p className="px-4 py-1 text-xs font-semibold text-gray-500 uppercase tracking-wider">Links</p>
+          <div className="mt-3">
+            <p className="px-5 pb-1 text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Links</p>
             {links.map((link) => (
               <a
                 key={link.url}
@@ -223,27 +275,27 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={onClose}
-                className="flex items-center px-4 py-2 text-sm text-gray-400 hover:text-white hover:bg-gray-800 transition-colors gap-2"
+                className="mx-2 flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
               >
+                <ExternalLink className="w-4 h-4 shrink-0 opacity-70" />
                 <span className="truncate">{link.label}</span>
-                <span className="text-gray-700 text-xs shrink-0">↗</span>
               </a>
             ))}
           </div>
         )}
       </nav>
 
-      <div className="border-t border-gray-800 py-2">
-        <NavLink path="/search"   label="Search"   active={isActive('/search')}   onNavigate={onClose} />
-        <NavLink path="/system"   label="System"   active={isActive('/system')}   onNavigate={onClose} />
-        <NavLink path="/settings" label="Settings" active={isActive('/settings')} onNavigate={onClose} />
-        <NavLink path="/logs"     label="Logs"     active={isActive('/logs')}     onNavigate={onClose} />
-
+      <div className="border-t border-gray-800 px-3 py-2.5 flex items-center gap-1">
+        <IconLink path="/system"   label="System"   Icon={Server}     active={isActive('/system')}   onNavigate={onClose} />
+        <IconLink path="/settings" label="Settings" Icon={Settings}   active={isActive('/settings')} onNavigate={onClose} />
+        <IconLink path="/logs"     label="Logs"     Icon={ScrollText} active={isActive('/logs')}     onNavigate={onClose} />
         <button
           onClick={logout}
-          className="flex w-full items-center px-4 py-2 text-sm text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+          title="Sign out"
+          aria-label="Sign out"
+          className="ml-auto grid place-items-center w-9 h-9 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
         >
-          Sign out
+          <LogOut className="w-[18px] h-[18px]" />
         </button>
       </div>
     </aside>
@@ -271,15 +323,17 @@ function NavLink({
   badges?: Badge[]
   onNavigate: () => void
 }) {
+  const Icon = ICONS[path]
   return (
     <Link
       to={path}
       onClick={onNavigate}
-      className={`flex items-center justify-between gap-2 px-4 py-2 text-sm transition-colors ${
+      className={`mx-2 flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-sm transition-colors ${
         active ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-800'
       }`}
     >
-      <span className="truncate">{label}</span>
+      {Icon && <Icon className="nav-icon w-4 h-4 shrink-0" strokeWidth={active ? 2.2 : 1.8} />}
+      <span className="truncate flex-1">{label}</span>
       {badges && badges.length > 0 && (
         <span className="flex items-center gap-1 shrink-0">
           {badges.map((b, i) => (
@@ -293,6 +347,31 @@ function NavLink({
           ))}
         </span>
       )}
+    </Link>
+  )
+}
+
+/** Compact icon button for the footer row (System, Settings, Logs). */
+function IconLink({
+  path, label, Icon, active, onNavigate,
+}: {
+  path: string
+  label: string
+  Icon: LucideIcon
+  active: boolean
+  onNavigate: () => void
+}) {
+  return (
+    <Link
+      to={path}
+      onClick={onNavigate}
+      title={label}
+      aria-label={label}
+      className={`grid place-items-center w-9 h-9 rounded-lg transition-colors ${
+        active ? 'bg-gray-800 text-white ring-1 ring-inset ring-blue-500/50' : 'text-gray-400 hover:text-white hover:bg-gray-800'
+      }`}
+    >
+      <Icon className="w-[18px] h-[18px]" />
     </Link>
   )
 }

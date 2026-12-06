@@ -458,3 +458,177 @@ button[role="switch"][aria-checked="true"] { background-color: rgb(var(--c-blue-
 [data-theme="blueprint"] aside .text-gray-700 {
   color: rgba(99,179,237,0.35) !important;
 }
+
+/* ─── Studio (the default look since v2.34.0) ────────────────────────────
+   Inter, a deep blue-black neutral stack, an indigo accent and softer
+   status colours, plus a few shape rules (rounder cards with a little
+   depth, calmer headings, tables and buttons). Everything is scoped to
+   [data-theme="studio"], so the other themes and the public calendar page
+   (which never sets a theme) are unchanged.
+   ──────────────────────────────────────────────────────────────────────── */
+[data-theme="studio"] {
+  color-scheme: dark;
+  font-family: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-feature-settings: 'cv11', 'ss01', 'ss03';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --c-gray-100: 244 244 248;
+  --c-gray-200: 226 226 235;
+  --c-gray-300: 198 198 212;
+  --c-gray-400: 156 156 176;
+  --c-gray-500: 111 111 132;
+  --c-gray-600:  70  70  88;
+  --c-gray-700:  44  44  58;
+  --c-gray-800:  29  29  40;   /* raised surfaces, inputs, card borders */
+  --c-gray-900:  18  18  26;   /* cards, sidebar */
+  --c-gray-950:  10  10  15;   /* page */
+
+  /* Accent: indigo */
+  --c-blue-200: 199 210 254;
+  --c-blue-300: 165 180 252;
+  --c-blue-400: 129 140 248;
+  --c-blue-500:  99 102 241;
+  --c-blue-600:  91  91 236;
+  --c-blue-700:  79  70 229;
+  --c-blue-800:  55  48 163;
+  --c-blue-900:  35  31  92;
+  --c-blue-950:  23  21  58;
+
+  --c-green-300: 110 231 183;  /* emerald */
+  --c-green-400:  52 211 153;
+  --c-green-900:   6  56  42;
+  --c-red-300:   253 164 175;  /* rose */
+  --c-red-400:   251 113 133;
+  --c-red-500:   244  63  94;
+  --c-red-900:    80  16  34;
+  --c-yellow-300: 252 211  77; /* amber */
+  --c-yellow-400: 251 191  36;
+  --c-yellow-500: 245 158  11;
+  --c-yellow-900:  72  46   8;
+  --c-purple-300: 216 180 254;
+  --c-purple-400: 192 132 252;
+  --c-purple-500: 168  85 247;
+  --c-purple-900:  55  20  86;
+  --c-orange-300: 253 186 116;
+  --c-orange-400: 251 146  60;
+  --c-orange-900:  74  32  10;
+  --c-violet-300: 196 181 253;
+  --c-violet-400: 167 139 250;
+  --c-violet-900:  46  28  94;
+}
+
+[data-theme="studio"] body { background: rgb(var(--c-gray-950)); }
+[data-theme="studio"] ::selection { background: rgb(var(--c-blue-500) / 0.35); }
+
+/* Page: a faint indigo glow at the top instead of a flat fill */
+[data-theme="studio"] .app-main {
+  background:
+    radial-gradient(1100px 420px at 30% -120px, rgb(var(--c-blue-600) / 0.10), transparent 70%),
+    rgb(var(--c-gray-950));
+}
+
+/* Shell */
+[data-theme="studio"] .app-sidebar {
+  background: linear-gradient(180deg, rgb(var(--c-gray-900)) 0%, rgb(14 14 21) 100%);
+  border-right-color: rgb(var(--c-gray-800) / 0.8);
+}
+[data-theme="studio"] .app-topbar {
+  background: rgb(var(--c-gray-950) / 0.72);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+[data-theme="studio"] .app-logo {
+  background: linear-gradient(135deg, rgb(var(--c-blue-500)), rgb(var(--c-violet-400)));
+  box-shadow: 0 6px 18px -6px rgb(var(--c-blue-500) / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.25);
+}
+[data-theme="studio"] nav a.bg-blue-600 {
+  background: rgb(var(--c-blue-500) / 0.14) !important;
+  box-shadow: inset 0 0 0 1px rgb(var(--c-blue-500) / 0.22) !important;
+  color: rgb(var(--c-blue-200)) !important;
+  border: none !important;
+  padding-left: 0.75rem;
+}
+[data-theme="studio"] nav a.bg-blue-600 .nav-icon { color: rgb(var(--c-blue-300)); }
+[data-theme="studio"] nav a:not(.bg-blue-600) .nav-icon { opacity: 0.8; }
+
+/* Type */
+[data-theme="studio"] main h1.text-2xl {
+  font-size: 1.625rem;
+  line-height: 2.125rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+[data-theme="studio"] main .uppercase.tracking-wider { letter-spacing: 0.08em; }
+[data-theme="studio"] .tabular-nums,
+[data-theme="studio"] main .text-2xl.font-bold,
+[data-theme="studio"] main .text-3xl.font-bold { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+
+/* Shape: rounder corners everywhere */
+[data-theme="studio"] .rounded-lg { border-radius: 0.625rem; }
+[data-theme="studio"] .rounded-xl { border-radius: 0.875rem; }
+
+/* Cards and panels: a slight top-lit gradient, a hairline highlight and a soft shadow */
+[data-theme="studio"] main .bg-gray-900.border,
+[data-theme="studio"] main .bg-gray-900.rounded-lg,
+[data-theme="studio"] main .bg-gray-900.rounded-xl {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.025), rgb(255 255 255 / 0) 60%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px -12px rgb(0 0 0 / 0.45);
+}
+[data-theme="studio"] main .bg-gray-900.border:hover { border-color: rgb(var(--c-gray-700)); }
+
+/* Tables */
+[data-theme="studio"] thead th {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgb(var(--c-gray-500));
+}
+[data-theme="studio"] tbody tr { transition: background-color 120ms ease; }
+[data-theme="studio"] tbody tr:hover { background-color: rgb(var(--c-gray-800) / 0.45); }
+
+/* Primary buttons: lit from above with a soft accent glow */
+[data-theme="studio"] main button.bg-blue-600,
+[data-theme="studio"] main a.bg-blue-600 {
+  background-image: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 6px 16px -8px rgb(var(--c-blue-500) / 0.9);
+}
+[data-theme="studio"] main button.bg-blue-600:hover,
+[data-theme="studio"] main a.bg-blue-600:hover { background-color: rgb(var(--c-blue-500)); }
+
+/* Inputs and selects */
+[data-theme="studio"] .input,
+[data-theme="studio"] main select,
+[data-theme="studio"] main input[type="text"],
+[data-theme="studio"] main input[type="search"],
+[data-theme="studio"] main input[type="number"],
+[data-theme="studio"] main input[type="password"],
+[data-theme="studio"] main input[type="url"],
+[data-theme="studio"] main textarea {
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+[data-theme="studio"] .input:focus,
+[data-theme="studio"] main select:focus,
+[data-theme="studio"] main input:focus,
+[data-theme="studio"] main textarea:focus {
+  border-color: rgb(var(--c-blue-500));
+  box-shadow: 0 0 0 3px rgb(var(--c-blue-500) / 0.22);
+  outline: none;
+}
+[data-theme="studio"] :focus-visible { outline-color: rgb(var(--c-blue-400)); }
+
+/* Progress bars and status dots */
+[data-theme="studio"] main .rounded-full.bg-blue-500,
+[data-theme="studio"] main .rounded-full.bg-blue-600 {
+  background-image: linear-gradient(90deg, rgb(var(--c-blue-500)), rgb(var(--c-violet-400)));
+}
+[data-theme="studio"] main .rounded-full.bg-green-400.w-2 { box-shadow: 0 0 0 3px rgb(var(--c-green-400) / 0.14), 0 0 10px rgb(var(--c-green-400) / 0.45); }
+[data-theme="studio"] main .rounded-full.bg-red-400.w-2,
+[data-theme="studio"] main .rounded-full.bg-red-500.w-2 { box-shadow: 0 0 0 3px rgb(var(--c-red-400) / 0.15), 0 0 10px rgb(var(--c-red-400) / 0.5); }
+
+/* Scrollbars: slim and quiet */
+[data-theme="studio"] * { scrollbar-width: thin; scrollbar-color: rgb(var(--c-gray-700)) transparent; }
+[data-theme="studio"] ::-webkit-scrollbar-track { background: transparent; }
+[data-theme="studio"] ::-webkit-scrollbar-thumb { background: rgb(var(--c-gray-700)); border-radius: 9999px; }
+[data-theme="studio"] ::-webkit-scrollbar-thumb:hover { background: rgb(var(--c-gray-600)); }

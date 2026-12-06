@@ -1,6 +1,6 @@
 {
   "name": "mediaops-dashboard",
-  "version": "2.33.2",
+  "version": "2.34.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -n server,client -c cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
@@ -14,8 +14,10 @@
     "@fastify/cors": "^11.3.0",
     "@fastify/jwt": "^10.2.0",
     "@fastify/static": "^10.1.0",
+    "@fontsource-variable/inter": "^5.3.1",
     "bcryptjs": "^2.4.3",
-    "fastify": "^5.10.0"
+    "fastify": "^5.10.0",
+    "lucide-react": "^1.88.0"
   },
   "devDependencies": {
     "@tanstack/react-query": "^5.28.4",

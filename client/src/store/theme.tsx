@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
-export type Theme = 'default' | 'cyberpunk' | 'nord' | 'dracula' | 'sunset' | 'light' | 'windows' | 'blueprint' | 'system'
+export type Theme = 'studio' | 'default' | 'cyberpunk' | 'nord' | 'dracula' | 'sunset' | 'light' | 'windows' | 'blueprint' | 'system'
 
 export const THEMES: { id: Theme; label: string; accent: string }[] = [
   { id: 'system',    label: 'System',    accent: '#888888' },
+  { id: 'studio',    label: 'Studio',    accent: '#6366f1' },
   { id: 'default',   label: 'Dark',      accent: '#3b82f6' },
   { id: 'blueprint', label: 'Blueprint', accent: '#63b3ed' },
   { id: 'light',     label: 'Light',     accent: '#0078D4' },
@@ -14,7 +15,7 @@ export const THEMES: { id: Theme; label: string; accent: string }[] = [
   { id: 'cyberpunk', label: 'Cyberpunk', accent: '#FF0080' },
 ]
 
-const VALID: Theme[] = ['default', 'cyberpunk', 'nord', 'dracula', 'sunset', 'light', 'windows', 'blueprint', 'system']
+const VALID: Theme[] = ['studio', 'default', 'cyberpunk', 'nord', 'dracula', 'sunset', 'light', 'windows', 'blueprint', 'system']
 
 const Ctx = createContext<{ theme: Theme; setTheme: (t: Theme) => void }>({
   theme: 'system',
@@ -36,7 +37,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     if (theme === 'system') {
       const apply = () => {
         const dark = window.matchMedia('(prefers-color-scheme: dark)').matches
-        document.documentElement.setAttribute('data-theme', dark ? 'windows' : 'light')
+        // Studio is the house look; light devices still get the light theme.
+        document.documentElement.setAttribute('data-theme', dark ? 'studio' : 'light')
       }
       apply()
       const mq = window.matchMedia('(prefers-color-scheme: dark)')

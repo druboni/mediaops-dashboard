@@ -373,7 +373,7 @@ export default function Settings() {
         <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3">
           Appearance
         </h2>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           {THEMES.map((t) => (
             <button
               key={t.id}
