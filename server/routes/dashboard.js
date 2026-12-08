@@ -241,7 +241,13 @@ async function getAudiobooks(svcs, on, at) {
   if (!requests && !listenarrs.length && !abs) return null
 
   const names = new Map((users?.ok ? users.data?.users ?? [] : []).map((u) => [u.id, u.username]))
-  const listening = (online?.ok ? online.data?.openSessions ?? [] : []).map((s) => ({
+  // ABS keeps a session "open" until the app closes it, so a paused or
+  // backgrounded player can linger for days. Clients sync every few seconds
+  // while playing; treat anything silent for 10 minutes as not listening.
+  const LISTEN_STALE_MS = 10 * 60_000
+  const listening = (online?.ok ? online.data?.openSessions ?? [] : [])
+    .filter((s) => !s.updatedAt || Date.now() - s.updatedAt < LISTEN_STALE_MS)
+    .map((s) => ({
     title: s.displayTitle || s.mediaMetadata?.title || 'Unknown',
     author: s.displayAuthor || null,
     user: s.user?.username || names.get(s.userId) || 'Someone',
