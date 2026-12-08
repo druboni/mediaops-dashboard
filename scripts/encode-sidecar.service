@@ -22,7 +22,7 @@ Environment=ENCODE_WORK_DIR=/home/brian/mediaops-encode
 ExecStart=/usr/bin/python3 /opt/encode-sidecar/server.py 8768
 Restart=on-failure
 RestartSec=10
-# A stop mid-job kills ffmpeg; the original is untouched and the job is marked failed.
+# A stop mid-job kills ffmpeg; the original is untouched and the job starts over when it comes back.
 KillMode=control-group
 Nice=5
 

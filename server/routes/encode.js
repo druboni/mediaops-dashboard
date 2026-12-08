@@ -8,6 +8,8 @@ import { encoderServer, sidecar, filesFor, CQ_PRESETS, encodeSweep, startBatch, 
 //   POST   /preview          { items } → the files they cover, with warnings
 //   POST   /queue            { items, cq?: { movie, tv } } → queue every file
 //   POST   /jobs/:id/cancel
+//   POST   /pause            { mode: 'now' | 'after' } → hold the queue (now = freeze the running job too)
+//   POST   /resume
 //   DELETE /jobs/:id         forget a finished job
 // `items` are Reclaim candidates: { proxyBase, arrId, unit, seasonNumber? }.
 
@@ -104,6 +106,27 @@ export default async function encodeRoutes(fastify) {
   fastify.post('/batches/:id/dismiss', async (request) => {
     dismissBatch(request.params.id)
     return { ok: true }
+  })
+
+  fastify.post('/pause', async (request, reply) => {
+    const server = encoderServer(await getConfig())
+    if (!server) return reply.status(400).send({ error: 'No encoder configured' })
+    const mode = request.body?.mode === 'after' ? 'after' : 'now'
+    try {
+      return await sidecar(server, '/pause', { method: 'POST', body: { mode } })
+    } catch (err) {
+      return reply.status(502).send({ error: err.message })
+    }
+  })
+
+  fastify.post('/resume', async (request, reply) => {
+    const server = encoderServer(await getConfig())
+    if (!server) return reply.status(400).send({ error: 'No encoder configured' })
+    try {
+      return await sidecar(server, '/resume', { method: 'POST' })
+    } catch (err) {
+      return reply.status(502).send({ error: err.message })
+    }
   })
 
   fastify.post('/jobs/:id/cancel', async (request, reply) => {

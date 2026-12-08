@@ -56,6 +56,9 @@ export interface EncodeStatus {
   jobs?: EncodeJob[]
   workFree?: number
   batches?: EncodeBatch[]
+  // Older sidecars don't report this.
+  paused?: 'now' | 'after' | null
+  pausedSince?: number | null
 }
 
 interface PreviewFile {
@@ -287,6 +290,14 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['encode-status'] })
   const cancel = (id: string) => api.post(`/encode/jobs/${id}/cancel`).finally(refresh)
   const forget = (id: string) => api.delete(`/encode/jobs/${id}`).finally(refresh)
+  const [finishFirst, setFinishFirst] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const setPaused = (mode: 'now' | 'after' | null) => {
+    setBusy(true)
+    ;(mode ? api.post('/encode/pause', { mode }) : api.post('/encode/resume')).finally(() => { setBusy(false); refresh() })
+  }
+  const paused = status.paused ?? null
+  const canPause = 'paused' in status && (active.length > 0 || queued.length > 0 || paused != null)
 
   if (!status.reachable) {
     return (
@@ -308,28 +319,66 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
           {saved > 0 && <> · <span className="text-green-400">{formatBytes(saved)} saved</span></>}
           {status.workFree != null && <span className="text-gray-600"> · {formatBytes(status.workFree)} free on NVMe</span>}
         </p>
-        {finished.length > 0 && (
-          <button onClick={() => setShowFinished((v) => !v)} className="text-xs text-gray-500 hover:text-white">
-            {showFinished ? 'Hide' : 'Show'} finished ({finished.length})
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          {canPause && (paused ? (
+            <button
+              onClick={() => setPaused(null)}
+              disabled={busy}
+              className="text-xs px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50"
+            >
+              Resume
+            </button>
+          ) : (
+            <>
+              {active.length > 0 && (
+                <label className="flex items-center gap-1.5 text-xs text-gray-500" title="Let the file that's encoding finish, then hold the queue">
+                  <input type="checkbox" checked={finishFirst} onChange={(e) => setFinishFirst(e.target.checked)} />
+                  Finish current file first
+                </label>
+              )}
+              <button
+                onClick={() => setPaused(finishFirst && active.length > 0 ? 'after' : 'now')}
+                disabled={busy}
+                className="text-xs px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-200 disabled:opacity-50"
+              >
+                Pause
+              </button>
+            </>
+          ))}
+          {finished.length > 0 && (
+            <button onClick={() => setShowFinished((v) => !v)} className="text-xs text-gray-500 hover:text-white">
+              {showFinished ? 'Hide' : 'Show'} finished ({finished.length})
+            </button>
+          )}
+        </div>
       </div>
+
+      {paused && (
+        <p className="text-xs text-amber-300 bg-amber-900/20 border border-amber-900/60 rounded px-3 py-1.5">
+          {paused === 'now'
+            ? 'Paused. The current file is frozen where it was and the GPU is free; Resume carries on from the same spot.'
+            : active.length > 0
+              ? 'Pausing after the current file. Nothing new will start until you resume.'
+              : 'Paused. Nothing new will start until you resume.'}
+          {status.pausedSince && <span className="text-amber-400/60"> Since {new Date(status.pausedSince * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span>}
+        </p>
+      )}
 
       {active.map((j) => (
         <div key={j.id}>
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-gray-200 truncate">{j.label}</span>
             <span className="text-gray-500 shrink-0 tabular-nums">
-              {PHASE[j.status]}
+              {paused === 'now' ? `Paused · ${PHASE[j.status]}` : PHASE[j.status]}
               {j.progress != null && ` ${Math.round(j.progress * 100)}%`}
-              {j.speed && ` · ${j.speed}`}
-              {j.eta != null && ` · ${formatEta(j.eta)} left`}
+              {paused !== 'now' && j.speed && ` · ${j.speed}`}
+              {paused !== 'now' && j.eta != null && ` · ${formatEta(j.eta)} left`}
               <button onClick={() => cancel(j.id)} className="ml-3 text-gray-600 hover:text-red-400">Cancel</button>
             </span>
           </div>
           <div className="h-1.5 bg-gray-800 rounded mt-1 overflow-hidden">
             <div
-              className={`h-full transition-all ${j.status === 'encoding' ? 'bg-emerald-500' : 'bg-blue-500'} ${j.progress == null ? 'animate-pulse w-full opacity-40' : ''}`}
+              className={`h-full transition-all ${paused === 'now' ? 'bg-amber-500' : j.status === 'encoding' ? 'bg-emerald-500' : 'bg-blue-500'} ${j.progress == null ? 'animate-pulse w-full opacity-40' : ''}`}
               style={j.progress != null ? { width: `${Math.max(j.progress * 100, 1)}%` } : undefined}
             />
           </div>

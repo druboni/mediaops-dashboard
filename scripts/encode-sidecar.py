@@ -38,6 +38,11 @@ API:
                                queued/running job for the same path is returned instead)
     POST /jobs/{id}/cancel     stop a queued or running job (the original is untouched)
     POST /jobs/{id}/ack        mark a finished job as handled by MediaOps
+    POST /pause                {mode: "now" | "after"}: "now" freezes the running job
+                               where it is (ffmpeg is SIGSTOPped, freeing the GPU);
+                               "after" lets it finish. Either way nothing new starts.
+                               Survives a sidecar restart.
+    POST /resume               carry on (a frozen job continues from where it stopped)
     DELETE /jobs/{id}          forget a finished job
 """
 
@@ -46,6 +51,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -58,6 +64,7 @@ TOKEN = os.environ.get("ENCODE_SIDECAR_TOKEN", "")
 ROOTS = [os.path.realpath(r) for r in os.environ.get("ENCODE_ROOTS", "/mnt/plex").split(":") if r]
 WORK = os.path.expanduser(os.environ.get("ENCODE_WORK_DIR", "~/mediaops-encode"))
 STATE = os.path.join(WORK, "jobs.json")
+PAUSE_FILE = os.path.join(WORK, "pause.json")
 HISTORY = os.path.join(WORK, "history.jsonl")
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".mpg", ".mpeg", ".webm"}
@@ -79,6 +86,9 @@ wake = threading.Event()
 jobs = {}            # id -> job dict
 cancel_flags = {}    # id -> threading.Event
 current_proc = {}    # id -> subprocess.Popen
+pause = {"mode": None, "since": None}   # mode: None | "after" | "now"
+running = threading.Event()             # clear while paused "now"
+running.set()
 
 
 class Cancelled(Exception):
@@ -106,10 +116,11 @@ def load_state():
     try:
         with open(STATE) as f:
             for job in json.load(f):
-                # A restart mid-job leaves only scratch files behind; the
-                # original is never touched until the final rename.
+                # A restart mid-job leaves only scratch files behind (the
+                # original is never touched until the final rename), so the job
+                # just starts over, keeping its place at the front of the queue.
                 if job["status"] in ACTIVE:
-                    job.update(status="failed", error="Interrupted by a sidecar restart", finished=now())
+                    job.update(status="queued", progress=None, speed=None, eta=None, started=None)
                 jobs[job["id"]] = job
     except FileNotFoundError:
         pass
@@ -121,6 +132,59 @@ def update(job, **fields):
     with lock:
         job.update(fields)
         save_state()
+
+
+def save_pause():
+    tmp = PAUSE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(pause, f)
+    os.replace(tmp, PAUSE_FILE)
+
+
+def load_pause():
+    try:
+        with open(PAUSE_FILE) as f:
+            saved = json.load(f)
+        if saved.get("mode") in ("now", "after"):
+            # Whatever was running is gone after a restart, so either way the
+            # queue just stays held.
+            pause.update(mode="after", since=saved.get("since") or now())
+    except (FileNotFoundError, ValueError):
+        pass
+
+
+def signal_procs(sig):
+    for proc in list(current_proc.values()):
+        try:
+            proc.send_signal(sig)
+        except (ProcessLookupError, OSError):
+            pass
+
+
+def set_pause(mode):
+    """Call with the lock held."""
+    pause["mode"] = mode
+    pause["since"] = (pause["since"] or now()) if mode else None
+    if mode == "now":
+        running.clear()
+        signal_procs(signal.SIGSTOP)
+    else:
+        signal_procs(signal.SIGCONT)
+        running.set()
+    save_pause()
+    if not mode:
+        wake.set()
+
+
+def wait_while_paused(flag):
+    """Block while paused "now"; returns the seconds spent waiting. Cancel still works."""
+    if running.is_set():
+        return 0
+    t = now()
+    while not running.wait(1):
+        if flag.is_set():
+            raise Cancelled()
+    return now() - t
 
 
 def prune():
@@ -213,6 +277,7 @@ def copy_with_progress(job, src, dst, phase):
         while True:
             if flag.is_set():
                 raise Cancelled()
+            started += wait_while_paused(flag)
             buf = fi.read(CHUNK)
             if not buf:
                 break
@@ -246,12 +311,19 @@ def encode(job, src, dst, info, src_ext):
 
     update(job, status="encoding", progress=0.0, speed=None, eta=None)
     log_path = os.path.join(os.path.dirname(dst), "ffmpeg.log")
+    wait_while_paused(cancel_flags[job["id"]])
     with open(log_path, "w") as log:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, text=True)
-        current_proc[job["id"]] = proc
+        with lock:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, text=True)
+            current_proc[job["id"]] = proc
+            if pause["mode"] == "now":   # paused between the check above and here
+                proc.send_signal(signal.SIGSTOP)
         duration = info["duration"] or 1
         stats = {}
         last = 0
+        # ffmpeg's own speed is an average since it started, which a pause drags
+        # down; measure over the last 20 s of progress instead.
+        recent = []
         try:
             for line in proc.stdout:
                 key, _, value = line.strip().partition("=")
@@ -260,13 +332,13 @@ def encode(job, src, dst, info, src_ext):
                     last = now()
                     out_us = int(stats.get("out_time_us") or stats.get("out_time_ms") or 0)
                     pos = max(out_us / 1e6, 0)
-                    speed = stats.get("speed", "").strip()
-                    try:
-                        x = float(speed.rstrip("x"))
-                    except ValueError:
-                        x = 0
-                    update(job, progress=min(pos / duration, 1.0), speed=speed or None,
-                           eta=int((duration - pos) / x) if x > 0 else None)
+                    recent = [(t, p) for t, p in recent if last - t <= 20] + [(last, pos)]
+                    fields = {"progress": min(pos / duration, 1.0)}
+                    span = last - recent[0][0]
+                    if span >= 3:
+                        x = (pos - recent[0][1]) / span
+                        fields.update(speed=f"{x:.2f}x", eta=int((duration - pos) / x) if x > 0 else None)
+                    update(job, **fields)
             proc.wait()
         finally:
             current_proc.pop(job["id"], None)
@@ -374,7 +446,7 @@ def worker():
     while True:
         with lock:
             queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=lambda j: j["created"])
-            job = queued[0] if queued else None
+            job = queued[0] if queued and not pause["mode"] else None
             if job:
                 cancel_flags.setdefault(job["id"], threading.Event())
                 job["status"] = "copying"
@@ -425,7 +497,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 listing = sorted((public(j) for j in jobs.values()), key=lambda j: j["created"], reverse=True)
             disk = shutil.disk_usage(WORK)
-            return self.send(200, {"jobs": listing, "workDir": WORK, "workFree": disk.free, "roots": ROOTS})
+            return self.send(200, {"jobs": listing, "workDir": WORK, "workFree": disk.free, "roots": ROOTS,
+                                   "paused": pause["mode"], "pausedSince": pause["since"]})
         if path == "/history":
             return self.send(200, read_history())
         self.send(404, {"error": "not found"})
@@ -437,6 +510,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/jobs":
                 return self.create(self.body())
+            if path in ("/pause", "/resume"):
+                mode = self.body().get("mode", "now") if path == "/pause" else None
+                if mode not in ("now", "after", None):
+                    raise JobError('mode must be "now" or "after"')
+                with lock:
+                    set_pause(mode)
+                    return self.send(200, {"paused": pause["mode"], "pausedSince": pause["since"]})
             m = re.fullmatch(r"/jobs/([0-9a-f-]{36})/(cancel|ack)", path)
             if m:
                 return self.act(m.group(1), m.group(2))
@@ -499,6 +579,8 @@ class Handler(BaseHTTPRequestHandler):
                 proc = current_proc.get(jid)
                 if proc:
                     proc.terminate()
+                    if pause["mode"] == "now":   # a stopped process only sees SIGTERM once continued
+                        proc.send_signal(signal.SIGCONT)
             save_state()
             self.send(200, public(job))
 
@@ -516,6 +598,7 @@ if __name__ == "__main__":
             shutil.rmtree(p, ignore_errors=True)
     load_state()
     save_state()
+    load_pause()
     threading.Thread(target=worker, daemon=True).start()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8768
     print(f"encode sidecar on :{port}, roots {ROOTS}, work {WORK}")
