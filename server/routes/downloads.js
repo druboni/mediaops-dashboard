@@ -321,6 +321,7 @@ async function getNzbData(url, userpass, client) {
     status: (h.Status || '').toLowerCase(),
     rawState: h.Status,
     canDeleteFiles: false,
+    history: true,
   }))
 
   return { queue, completed, speedLimit: status?.DownloadLimit ?? 0 }
@@ -466,10 +467,11 @@ export default async function downloadsRoutes(fastify) {
     const svc = config.services[client]
     if (!svc?.enabled) return reply.status(400).send({ error: `${client} not enabled` })
 
-    const { id, action } = request.body
+    const { id, action, history = false } = request.body
     if (!id || !action) return reply.status(400).send({ error: 'id and action required' })
 
-    const nzbActions = { pause: 'GroupPause', resume: 'GroupResume', delete: 'GroupDelete' }
+    // Finished items live in NZBGet's history, which GroupDelete doesn't touch.
+    const nzbActions = { pause: 'GroupPause', resume: 'GroupResume', delete: history ? 'HistoryDelete' : 'GroupDelete' }
     const nzbAction = nzbActions[action]
     if (!nzbAction) return reply.status(400).send({ error: `Unknown action: ${action}` })
 
@@ -622,6 +624,31 @@ export default async function downloadsRoutes(fastify) {
     } catch (err) {
       return reply.status(502).send({ ok: false, error: err.message })
     }
+  })
+
+  // Empty NZBGet's history (finished, failed and deleted items) in every
+  // enabled NZBGet. Files already moved into the library are not touched.
+  fastify.post('/clear-history', async (request, reply) => {
+    const config = await getConfig()
+    const cleared = {}
+    const errors = {}
+    for (const client of NZB_CLIENTS) {
+      const svc = config.services[client]
+      if (!svc?.enabled) continue
+      const url = svc.url.replace(/\/$/, '')
+      try {
+        const history = await nzbRpc(url, svc.apiKey, 'history', [false])
+        const ids = (history || []).map((h) => h.NZBID)
+        if (ids.length > 0) await nzbRpc(url, svc.apiKey, 'editqueue', ['HistoryDelete', '', ids])
+        cleared[client] = ids.length
+      } catch (err) {
+        errors[client] = err.message
+      }
+    }
+    const total = Object.values(cleared).reduce((a, b) => a + b, 0)
+    addLog('info', `[downloads] Cleared NZBGet history (${total} items)`, { cleared, errors })
+    if (Object.keys(errors).length > 0 && total === 0) return reply.status(502).send({ ok: false, cleared, errors })
+    return { ok: true, cleared, errors }
   })
 
   for (const client of NZB_CLIENTS) fastify.post(`/${client}/set-limit`, async (request, reply) => {

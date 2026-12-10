@@ -39,6 +39,7 @@ interface DownloadItem {
   status: string
   rawState: string
   canDeleteFiles: boolean
+  history?: boolean   // an NZBGet history entry (finished/failed), not a queued group
   dead?: 'no-metadata' | 'no-seeders' | null
 }
 
@@ -211,6 +212,7 @@ export default function Downloads() {
   const [clientFilter, setClientFilter] = useState<'all' | DownloadClient>('all')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [deleteTarget, setDeleteTarget] = useState<DownloadItem | null>(null)
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false)
   const [manualImportItem, setManualImportItem] = useState<ImportingItem | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<Set<number>>(new Set())
 
@@ -278,8 +280,13 @@ export default function Downloads() {
   }, [autoDelete, data])
 
   const nzbAction = useMutation({
-    mutationFn: ({ client, ...body }: { client: NzbClient; id: string; action: string }) =>
+    mutationFn: ({ client, ...body }: { client: NzbClient; id: string; action: string; history?: boolean }) =>
       api.post(`/downloads/${client}/action`, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['downloads'] }),
+  })
+
+  const clearHistory = useMutation({
+    mutationFn: () => api.post('/downloads/clear-history', {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['downloads'] }),
   })
 
@@ -355,9 +362,11 @@ export default function Downloads() {
     } else if (isQbit(item.client)) {
       qbitAction.mutate({ client: item.client, hash: item.id, action, deleteFiles })
     } else {
-      nzbAction.mutate({ client: item.client, id: item.id, action })
+      nzbAction.mutate({ client: item.client, id: item.id, action, history: item.history })
     }
   }
+
+  const nzbHistoryCount = (data?.completed || []).filter((i) => i.history).length
 
   const isPaused = (item: DownloadItem) => item.status.includes('paused')
 
@@ -430,7 +439,20 @@ export default function Downloads() {
             )}
           </button>
         ))}
+        {tab === 'completed' && nzbHistoryCount > 0 && (
+          <button
+            onClick={() => setConfirmClearHistory(true)}
+            disabled={clearHistory.isPending}
+            title="Remove every finished, failed and deleted item from NZBGet's history"
+            className="ml-auto mb-1 text-xs px-3 py-1.5 rounded border bg-gray-800 border-gray-700 text-gray-400 hover:text-white hover:border-red-700 transition-colors disabled:opacity-50"
+          >
+            {clearHistory.isPending ? 'Clearing…' : `Clear history (${nzbHistoryCount})`}
+          </button>
+        )}
       </div>
+      {clearHistory.isError && (
+        <p className="text-xs text-red-400 mb-3">Couldn't clear history. Check that NZBGet is reachable.</p>
+      )}
 
       {/* Importing panel */}
       {data && data.importing.length > 0 && (
@@ -711,6 +733,39 @@ export default function Downloads() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Clear history confirm modal */}
+      {confirmClearHistory && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => setConfirmClearHistory(false)}
+        >
+          <div
+            className="bg-gray-900 border border-gray-700 rounded-xl p-6 max-w-md w-full mx-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-white font-semibold mb-1">Clear NZBGet history?</h3>
+            <p className="text-gray-400 text-sm mb-5">
+              Removes every finished, failed and deleted item from NZBGet's history list.
+              Files already in your library stay where they are. Torrents aren't affected.
+            </p>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => setConfirmClearHistory(false)}
+                className="text-sm px-4 py-2 rounded bg-gray-800 text-gray-400 hover:text-white transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => { clearHistory.mutate(); setConfirmClearHistory(false) }}
+                className="text-sm px-4 py-2 rounded bg-red-800 hover:bg-red-700 text-white transition-colors"
+              >
+                Clear history
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
