@@ -28,7 +28,7 @@ interface DashboardData {
     slskd?:      { ok: boolean; dlSpeed: number; active: number } | null
   }
   plexStreams: {
-    title: string; episode?: string | null; user: string; player: string; platform: string | null; state: string
+    title: string; year?: number | null; episode?: string | null; user: string; player: string; platform: string | null; state: string
     viewOffset: number; duration: number | null
     videoCodec: string | null; videoResolution: string | null; audioCodec: string | null
     playMethod: string
@@ -418,6 +418,7 @@ export default function Dashboard() {
                         <p className="text-sm text-white truncate">
                           {s.episode && <span className="text-[11px] font-medium text-gray-300 bg-gray-800 rounded px-1.5 py-0.5 mr-2 tabular-nums">{s.episode}</span>}
                           {s.title}
+                          {s.year && <span className="text-gray-500"> ({s.year})</span>}
                         </p>
                         <p className="text-xs text-gray-500">{s.user} · {s.player}{s.platform ? ` (${s.platform})` : ''}</p>
                       </div>
