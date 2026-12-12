@@ -27,6 +27,7 @@ Environment:
     ENCODE_SIDECAR_TOKEN   required; every request needs "Authorization: Bearer <token>"
     ENCODE_ROOTS           colon-separated folders a job may touch (default /mnt/plex)
     ENCODE_WORK_DIR        scratch space on fast disk (default ~/mediaops-encode)
+    ENCODE_AUTO_RESUME_AFTER  seconds Plex must be off the GPU before auto-pause lets go (default 60)
 
 On plexgpu (.21) it runs as encode-sidecar.service (scripts/encode-sidecar.service).
 Then in MediaOps: Settings -> Monitored Servers -> that server -> Encode.
@@ -43,6 +44,10 @@ API:
                                "after" lets it finish. Either way nothing new starts.
                                Survives a sidecar restart.
     POST /resume               carry on (a frozen job continues from where it stopped)
+    POST /autopause            {enabled}: freeze encoding while Plex transcodes on the
+                               GPU (a "Plex Transcoder" in nvidia-smi), and carry on
+                               AUTO_RESUME_AFTER seconds after the last one ends.
+                               Streams that don't touch the GPU don't pause it. On by default.
     DELETE /jobs/{id}          forget a finished job
 """
 
@@ -87,8 +92,13 @@ jobs = {}            # id -> job dict
 cancel_flags = {}    # id -> threading.Event
 current_proc = {}    # id -> subprocess.Popen
 pause = {"mode": None, "since": None}   # mode: None | "after" | "now"
-running = threading.Event()             # clear while paused "now"
+running = threading.Event()             # clear while frozen (manual "now" or auto)
 running.set()
+# Automatic pause while Plex uses the GPU. Separate from the manual pause above:
+# either one holds the queue, and Resume only clears the manual one.
+auto = {"enabled": True, "active": False, "transcodes": 0, "since": None, "clearSince": None}
+AUTO_POLL = 10
+AUTO_RESUME_AFTER = int(os.environ.get("ENCODE_AUTO_RESUME_AFTER", "60"))
 
 
 class Cancelled(Exception):
@@ -137,7 +147,7 @@ def update(job, **fields):
 def save_pause():
     tmp = PAUSE_FILE + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(pause, f)
+        json.dump({**pause, "autoEnabled": auto["enabled"]}, f)
     os.replace(tmp, PAUSE_FILE)
 
 
@@ -149,6 +159,7 @@ def load_pause():
             # Whatever was running is gone after a restart, so either way the
             # queue just stays held.
             pause.update(mode="after", since=saved.get("since") or now())
+        auto["enabled"] = saved.get("autoEnabled", True) is not False
     except (FileNotFoundError, ValueError):
         pass
 
@@ -161,19 +172,74 @@ def signal_procs(sig):
             pass
 
 
+def auto_holding():
+    return auto["enabled"] and auto["active"]
+
+
+def frozen():
+    """Should a running job be stopped where it is?"""
+    return pause["mode"] == "now" or auto_holding()
+
+
+def held():
+    """Should the queue hold off starting the next job?"""
+    return bool(pause["mode"]) or auto_holding()
+
+
+def apply_pause():
+    """Bring ffmpeg and the queue in line with the pause state. Call with the lock held."""
+    if frozen():
+        if running.is_set():
+            running.clear()
+            signal_procs(signal.SIGSTOP)
+    elif not running.is_set():
+        signal_procs(signal.SIGCONT)
+        running.set()
+    if not held():
+        wake.set()
+
+
 def set_pause(mode):
     """Call with the lock held."""
     pause["mode"] = mode
     pause["since"] = (pause["since"] or now()) if mode else None
-    if mode == "now":
-        running.clear()
-        signal_procs(signal.SIGSTOP)
-    else:
-        signal_procs(signal.SIGCONT)
-        running.set()
     save_pause()
-    if not mode:
-        wake.set()
+    apply_pause()
+
+
+def plex_gpu_transcodes():
+    """How many Plex transcoders are on the GPU, or None if nvidia-smi can't say."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-compute-apps=process_name", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return sum("plex transcoder" in line.lower() for line in out.stdout.splitlines())
+
+
+def auto_monitor():
+    while True:
+        n = plex_gpu_transcodes()
+        if n is not None:
+            with lock:
+                auto["transcodes"] = n
+                t = now()
+                if n:
+                    auto["clearSince"] = None
+                    if not auto["active"]:
+                        auto.update(active=True, since=t)
+                        print(f"auto-pause: {n} Plex transcode(s) on the GPU", flush=True)
+                elif auto["active"]:
+                    # Plex starts and stops transcoders while seeking and
+                    # buffering; wait a bit before carrying on.
+                    auto["clearSince"] = auto["clearSince"] or t
+                    if t - auto["clearSince"] >= AUTO_RESUME_AFTER:
+                        auto.update(active=False, since=None, clearSince=None)
+                        print("auto-pause: Plex is off the GPU, carrying on", flush=True)
+                apply_pause()
+        time.sleep(AUTO_POLL)
 
 
 def wait_while_paused(flag):
@@ -316,7 +382,7 @@ def encode(job, src, dst, info, src_ext):
         with lock:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=log, text=True)
             current_proc[job["id"]] = proc
-            if pause["mode"] == "now":   # paused between the check above and here
+            if frozen():   # paused between the check above and here
                 proc.send_signal(signal.SIGSTOP)
         duration = info["duration"] or 1
         stats = {}
@@ -446,7 +512,7 @@ def worker():
     while True:
         with lock:
             queued = sorted((j for j in jobs.values() if j["status"] == "queued"), key=lambda j: j["created"])
-            job = queued[0] if queued and not pause["mode"] else None
+            job = queued[0] if queued and not held() else None
             if job:
                 cancel_flags.setdefault(job["id"], threading.Event())
                 job["status"] = "copying"
@@ -459,6 +525,10 @@ def worker():
 
 
 # ── HTTP ───────────────────────────────────────────────────────────────────
+
+def public_auto():
+    return {"enabled": auto["enabled"], "active": auto_holding(), "transcodes": auto["transcodes"], "since": auto["since"]}
+
 
 def public(job):
     return dict(job)
@@ -498,7 +568,8 @@ class Handler(BaseHTTPRequestHandler):
                 listing = sorted((public(j) for j in jobs.values()), key=lambda j: j["created"], reverse=True)
             disk = shutil.disk_usage(WORK)
             return self.send(200, {"jobs": listing, "workDir": WORK, "workFree": disk.free, "roots": ROOTS,
-                                   "paused": pause["mode"], "pausedSince": pause["since"]})
+                                   "paused": pause["mode"], "pausedSince": pause["since"],
+                                   "autoPause": public_auto()})
         if path == "/history":
             return self.send(200, read_history())
         self.send(404, {"error": "not found"})
@@ -516,7 +587,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise JobError('mode must be "now" or "after"')
                 with lock:
                     set_pause(mode)
-                    return self.send(200, {"paused": pause["mode"], "pausedSince": pause["since"]})
+                    return self.send(200, {"paused": pause["mode"], "pausedSince": pause["since"], "autoPause": public_auto()})
+            if path == "/autopause":
+                enabled = self.body().get("enabled")
+                if not isinstance(enabled, bool):
+                    raise JobError("enabled must be true or false")
+                with lock:
+                    auto["enabled"] = enabled
+                    save_pause()
+                    apply_pause()
+                    return self.send(200, {"autoPause": public_auto()})
             m = re.fullmatch(r"/jobs/([0-9a-f-]{36})/(cancel|ack)", path)
             if m:
                 return self.act(m.group(1), m.group(2))
@@ -579,7 +659,7 @@ class Handler(BaseHTTPRequestHandler):
                 proc = current_proc.get(jid)
                 if proc:
                     proc.terminate()
-                    if pause["mode"] == "now":   # a stopped process only sees SIGTERM once continued
+                    if frozen():   # a stopped process only sees SIGTERM once continued
                         proc.send_signal(signal.SIGCONT)
             save_state()
             self.send(200, public(job))
@@ -600,6 +680,7 @@ if __name__ == "__main__":
     save_state()
     load_pause()
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=auto_monitor, daemon=True).start()
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8768
     print(f"encode sidecar on :{port}, roots {ROOTS}, work {WORK}")
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

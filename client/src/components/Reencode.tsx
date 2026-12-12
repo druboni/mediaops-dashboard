@@ -59,6 +59,7 @@ export interface EncodeStatus {
   // Older sidecars don't report this.
   paused?: 'now' | 'after' | null
   pausedSince?: number | null
+  autoPause?: { enabled: boolean; active: boolean; transcodes: number; since: number | null }
 }
 
 interface PreviewFile {
@@ -297,6 +298,10 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
     ;(mode ? api.post('/encode/pause', { mode }) : api.post('/encode/resume')).finally(() => { setBusy(false); refresh() })
   }
   const paused = status.paused ?? null
+  const auto = status.autoPause
+  const autoHolding = !!auto?.active
+  const frozen = paused === 'now' || autoHolding
+  const setAuto = (enabled: boolean) => api.post('/encode/autopause', { enabled }).finally(refresh)
   const canPause = 'paused' in status && (active.length > 0 || queued.length > 0 || paused != null)
 
   if (!status.reachable) {
@@ -320,6 +325,12 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
           {status.workFree != null && <span className="text-gray-600"> · {formatBytes(status.workFree)} free on NVMe</span>}
         </p>
         <div className="flex items-center gap-3">
+          {auto && (
+            <label className="flex items-center gap-1.5 text-xs text-gray-500" title="Freeze encoding while Plex is transcoding on the GPU; streams that don't use the GPU don't pause it">
+              <input type="checkbox" checked={auto.enabled} onChange={(e) => setAuto(e.target.checked)} />
+              Pause for Plex transcodes
+            </label>
+          )}
           {canPause && (paused ? (
             <button
               onClick={() => setPaused(null)}
@@ -353,6 +364,15 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
         </div>
       </div>
 
+      {autoHolding && !paused && (
+        <p className="text-xs text-sky-300 bg-sky-900/20 border border-sky-900/60 rounded px-3 py-1.5">
+          {auto!.transcodes > 0
+            ? `Paused automatically: Plex is transcoding ${auto!.transcodes} stream${auto!.transcodes === 1 ? '' : 's'} on the GPU.`
+            : 'Paused automatically: Plex just stopped transcoding; carrying on in a minute.'}
+          {' '}Streams that don't use the GPU don't pause it.
+        </p>
+      )}
+
       {paused && (
         <p className="text-xs text-amber-300 bg-amber-900/20 border border-amber-900/60 rounded px-3 py-1.5">
           {paused === 'now'
@@ -369,16 +389,16 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-gray-200 truncate">{j.label}</span>
             <span className="text-gray-500 shrink-0 tabular-nums">
-              {paused === 'now' ? `Paused · ${PHASE[j.status]}` : PHASE[j.status]}
+              {frozen ? `Paused · ${PHASE[j.status]}` : PHASE[j.status]}
               {j.progress != null && ` ${Math.round(j.progress * 100)}%`}
-              {paused !== 'now' && j.speed && ` · ${j.speed}`}
-              {paused !== 'now' && j.eta != null && ` · ${formatEta(j.eta)} left`}
+              {!frozen && j.speed && ` · ${j.speed}`}
+              {!frozen && j.eta != null && ` · ${formatEta(j.eta)} left`}
               <button onClick={() => cancel(j.id)} className="ml-3 text-gray-600 hover:text-red-400">Cancel</button>
             </span>
           </div>
           <div className="h-1.5 bg-gray-800 rounded mt-1 overflow-hidden">
             <div
-              className={`h-full transition-all ${paused === 'now' ? 'bg-amber-500' : j.status === 'encoding' ? 'bg-emerald-500' : 'bg-blue-500'} ${j.progress == null ? 'animate-pulse w-full opacity-40' : ''}`}
+              className={`h-full transition-all ${paused === 'now' ? 'bg-amber-500' : autoHolding ? 'bg-sky-500' : j.status === 'encoding' ? 'bg-emerald-500' : 'bg-blue-500'} ${j.progress == null ? 'animate-pulse w-full opacity-40' : ''}`}
               style={j.progress != null ? { width: `${Math.max(j.progress * 100, 1)}%` } : undefined}
             />
           </div>

@@ -10,6 +10,7 @@ import { encoderServer, sidecar, filesFor, CQ_PRESETS, encodeSweep, startBatch, 
 //   POST   /jobs/:id/cancel
 //   POST   /pause            { mode: 'now' | 'after' } → hold the queue (now = freeze the running job too)
 //   POST   /resume
+//   POST   /autopause        { enabled } → freeze while Plex transcodes on the GPU
 //   DELETE /jobs/:id         forget a finished job
 // `items` are Reclaim candidates: { proxyBase, arrId, unit, seasonNumber? }.
 
@@ -124,6 +125,16 @@ export default async function encodeRoutes(fastify) {
     if (!server) return reply.status(400).send({ error: 'No encoder configured' })
     try {
       return await sidecar(server, '/resume', { method: 'POST' })
+    } catch (err) {
+      return reply.status(502).send({ error: err.message })
+    }
+  })
+
+  fastify.post('/autopause', async (request, reply) => {
+    const server = encoderServer(await getConfig())
+    if (!server) return reply.status(400).send({ error: 'No encoder configured' })
+    try {
+      return await sidecar(server, '/autopause', { method: 'POST', body: { enabled: request.body?.enabled !== false } })
     } catch (err) {
       return reply.status(502).send({ error: err.message })
     }
