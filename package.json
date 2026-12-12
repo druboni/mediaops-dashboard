@@ -8,6 +8,9 @@
     "dev:server": "node --watch server/index.js",
     "build": "vite build",
     "start": "node server/index.js",
+    "test": "npm run test:server && npm run test:sidecar",
+    "test:server": "node --import ./test/setup.mjs --test test/*.test.mjs",
+    "test:sidecar": "python3 -m unittest discover -s test -p 'test_*.py'",
     "build:share": "vite build --config vite.share.config.ts"
   },
   "dependencies": {

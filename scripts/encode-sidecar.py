@@ -219,26 +219,30 @@ def plex_gpu_transcodes():
     return sum("plex transcoder" in line.lower() for line in out.stdout.splitlines())
 
 
+def auto_tick(n, t):
+    """One auto-pause check: `n` Plex transcoders on the GPU at time `t`. Call with the lock held."""
+    auto["transcodes"] = n
+    if n:
+        auto["clearSince"] = None
+        if not auto["active"]:
+            auto.update(active=True, since=t)
+            print(f"auto-pause: {n} Plex transcode(s) on the GPU", flush=True)
+    elif auto["active"]:
+        # Plex starts and stops transcoders while seeking and buffering; wait
+        # a bit before carrying on.
+        auto["clearSince"] = auto["clearSince"] or t
+        if t - auto["clearSince"] >= AUTO_RESUME_AFTER:
+            auto.update(active=False, since=None, clearSince=None)
+            print("auto-pause: Plex is off the GPU, carrying on", flush=True)
+    apply_pause()
+
+
 def auto_monitor():
     while True:
         n = plex_gpu_transcodes()
-        if n is not None:
+        if n is not None:   # nvidia-smi failed: leave things as they are
             with lock:
-                auto["transcodes"] = n
-                t = now()
-                if n:
-                    auto["clearSince"] = None
-                    if not auto["active"]:
-                        auto.update(active=True, since=t)
-                        print(f"auto-pause: {n} Plex transcode(s) on the GPU", flush=True)
-                elif auto["active"]:
-                    # Plex starts and stops transcoders while seeking and
-                    # buffering; wait a bit before carrying on.
-                    auto["clearSince"] = auto["clearSince"] or t
-                    if t - auto["clearSince"] >= AUTO_RESUME_AFTER:
-                        auto.update(active=False, since=None, clearSince=None)
-                        print("auto-pause: Plex is off the GPU, carrying on", flush=True)
-                apply_pause()
+                auto_tick(n, now())
         time.sleep(AUTO_POLL)
 
 

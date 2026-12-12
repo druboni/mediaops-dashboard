@@ -1,0 +1,162 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, performAction } from '../server/reclaimSmart.js'
+import { mockFetch } from './helpers.mjs'
+
+const DAY = 86_400_000
+const GB = 1_073_741_824
+const NOW = Date.UTC(2026, 11, 1)
+const svc = { url: 'http://radarr', apiKey: 'k' }
+
+// ── Scoring ──────────────────────────────────────────────────────────────────
+
+test('regret: never played is cheap, recently watched is not', () => {
+  const never = regret({ plays: 0 }, NOW)
+  const recent = regret({ plays: 3, last: NOW - 5 * DAY, viewers: 2 }, NOW)
+  const old = regret({ plays: 1, last: NOW - 900 * DAY, viewers: 1 }, NOW)
+  assert.ok(never < old && old < recent, `${never} < ${old} < ${recent}`)
+  assert.ok(recent <= 1 && never >= 0)
+})
+
+test('regret: a recent request is protected; an old one nobody watched is not', () => {
+  assert.ok(regret({ plays: 0, requestedAt: NOW - 10 * DAY }, NOW) >= 0.55)
+  const stale = regret({ plays: 0, requestedAt: NOW - 400 * DAY, requesterWatched: false }, NOW)
+  assert.ok(stale < regret({ plays: 0 }, NOW))
+})
+
+test('scoreFor favours big files nobody will miss', () => {
+  assert.equal(scoreFor(10 * GB, 0), 10)
+  assert.ok(scoreFor(10 * GB, 0.1) > scoreFor(10 * GB, 0.9))
+})
+
+test('explain says why', () => {
+  assert.match(explain({ playCount: 0, addedMs: NOW - 400 * DAY }, NOW), /Never played since it was added 13 months ago/)
+  assert.equal(explain({ playCount: 2, lastPlayedMs: NOW - 10 * DAY, viewers: 1, requestedBy: ['sam'], requesterWatched: false }, NOW),
+    'Last watched 10 days ago (2 plays, 1 viewer) · Requested by sam, who never watched it')
+})
+
+// ── Seasons ──────────────────────────────────────────────────────────────────
+
+const season = (n, size = 5 * GB) => ({ seasonNumber: n, monitored: true, statistics: { sizeOnDisk: size, episodeFileCount: 10 } })
+const opts = { now: NOW, staleBefore: NOW - 365 * DAY, neverPlayedBefore: NOW - 90 * DAY }
+
+test('seasonCandidates: seasons nobody reached, but not the next one while someone is watching', () => {
+  const raw = { added: new Date(NOW - 500 * DAY).toISOString(), seasons: [season(1), season(2), season(3), season(4)] }
+  const hist = (last) => ({ plays: 5, last, maxSeason: 1, seasons: new Map([[1, { plays: 5, last, users: new Set(['a']) }]]) })
+  const idle = seasonCandidates(raw, hist(NOW - 200 * DAY), opts).map((c) => c.seasonNumber)
+  assert.deepEqual(idle, [2, 3, 4])
+  const bingeing = seasonCandidates(raw, hist(NOW - 3 * DAY), opts).map((c) => c.seasonNumber)
+  assert.deepEqual(bingeing, [3, 4])
+})
+
+test('seasonCandidates: nothing for unwatched shows, empty seasons, or new additions', () => {
+  assert.deepEqual(seasonCandidates({ seasons: [season(1)] }, { plays: 0 }, opts), [])
+  const hist = { plays: 1, last: NOW - 400 * DAY, maxSeason: 1, seasons: new Map([[1, { plays: 1, last: NOW - 400 * DAY, users: new Set() }]]) }
+  const fresh = { added: new Date(NOW - 10 * DAY).toISOString(), seasons: [season(2)] }
+  assert.deepEqual(seasonCandidates(fresh, hist, opts), [])
+  const empty = { added: new Date(NOW - 500 * DAY).toISOString(), seasons: [season(2, 0)] }
+  assert.deepEqual(seasonCandidates(empty, hist, opts), [])
+})
+
+test('seasonCandidates: a season last watched long ago', () => {
+  const raw = { added: new Date(NOW - 900 * DAY).toISOString(), seasons: [season(1)] }
+  const hist = { plays: 4, last: NOW - 400 * DAY, maxSeason: 1, seasons: new Map([[1, { plays: 4, last: NOW - 400 * DAY, users: new Set(['a', 'b']) }]]) }
+  const [c] = seasonCandidates(raw, hist, opts)
+  assert.equal(c.viewers, 2)
+  assert.match(c.reasonSeason, /Season last watched 13 months ago \(4 plays\)/)
+})
+
+// ── Downgrade ────────────────────────────────────────────────────────────────
+
+test('downgradeCandidate: big, rarely watched 4K movies only', () => {
+  const c = { kind: 'movie', quality: 'Bluray-2160p', size: 60 * GB, playCount: 1, addedMs: NOW - 400 * DAY }
+  const raw = { runtime: 120, movieFile: { id: 9 } }
+  const d = downgradeCandidate(c, raw, NOW)
+  assert.equal(d.movieFileId, 9)
+  assert.ok(d.saving > 40 * GB)
+  assert.equal(downgradeCandidate({ ...c, quality: 'WEBDL-1080p' }, raw, NOW), null, '1080p')
+  assert.equal(downgradeCandidate({ ...c, addedMs: NOW - 10 * DAY }, raw, NOW), null, 'too new')
+  assert.equal(downgradeCandidate({ ...c, size: 12 * GB }, raw, NOW), null, 'small saving')
+  assert.equal(downgradeCandidate({ ...c, playCount: 5, lastPlayedMs: NOW - 10 * DAY }, raw, NOW), null, 'popular')
+  assert.equal(downgradeCandidate({ ...c, kind: 'series' }, raw, NOW), null, 'series')
+})
+
+// ── Actions: exactly what gets sent to Radarr/Sonarr ─────────────────────────
+
+test('delete movie: removes with files and an import exclusion, then clears the Marquee request', async (t) => {
+  const m = mockFetch([
+    ['DELETE', /^\/api\/v3\/movie\/5\?/, null],
+    ['DELETE', /^\/api\/v1\/media\/77$/, null],
+  ])
+  t.after(m.restore)
+  const r = await performAction({ action: 'delete', unit: 'movie', kind: 'movie', arrId: 5, mediaId: 77 }, svc, { enabled: true, url: 'http://marquee', apiKey: 'm' })
+  assert.deepEqual(m.calls.map((c) => `${c.method} ${c.path}`), [
+    'DELETE /api/v3/movie/5?deleteFiles=true&addImportExclusion=true',
+    'DELETE /api/v1/media/77',
+  ])
+  assert.match(r.done, /Marquee request cleared/)
+})
+
+test('delete series uses the import-list exclusion flag', async (t) => {
+  const m = mockFetch([['DELETE', /series\/4/, null]])
+  t.after(m.restore)
+  await performAction({ action: 'delete', unit: 'series', kind: 'tv', arrId: 4 }, svc, null)
+  assert.equal(m.calls[0].path, '/api/v3/series/4?deleteFiles=true&addImportListExclusion=true')
+})
+
+test('delete season: only that season\'s files, then unmonitors only that season', async (t) => {
+  const m = mockFetch([
+    ['GET', /episodefile\?seriesId=4/, [{ id: 1, seasonNumber: 1 }, { id: 2, seasonNumber: 2 }, { id: 3, seasonNumber: 2 }]],
+    ['DELETE', /episodefile\/bulk/, null],
+    ['GET', /^\/api\/v3\/series\/4$/, { id: 4, seasons: [{ seasonNumber: 1, monitored: true }, { seasonNumber: 2, monitored: true }] }],
+    ['PUT', /^\/api\/v3\/series\/4$/, {}],
+  ])
+  t.after(m.restore)
+  const r = await performAction({ action: 'delete', unit: 'season', kind: 'tv', arrId: 4, seasonNumber: 2 }, svc, null)
+  assert.deepEqual(m.calls.find((c) => c.method === 'DELETE').body, { episodeFileIds: [2, 3] })
+  assert.deepEqual(m.calls.find((c) => c.method === 'PUT').body.seasons, [{ seasonNumber: 1, monitored: true }, { seasonNumber: 2, monitored: false }])
+  assert.equal(r.done, 'Deleted 2 episode files, season unmonitored')
+})
+
+test('keep: adds the keep tag once, creating it if needed', async (t) => {
+  const m = mockFetch([
+    ['GET', /^\/api\/v3\/tag$/, []],
+    ['POST', /^\/api\/v3\/tag$/, { id: 12, label: 'keep' }],
+    ['GET', /^\/api\/v3\/movie\/5$/, { id: 5, tags: [3] }],
+    ['PUT', /^\/api\/v3\/movie\/5$/, {}],
+  ])
+  t.after(m.restore)
+  await performAction({ action: 'keep', kind: 'movie', arrId: 5 }, svc, null)
+  assert.deepEqual(m.calls.find((c) => c.method === 'PUT').body.tags, [3, 12])
+  assert.ok(!m.calls.some((c) => c.method === 'DELETE'), 'keep must never delete')
+})
+
+test('downgrade: new profile first, then the old file, then a search', async (t) => {
+  const m = mockFetch([
+    ['GET', /^\/api\/v3\/movie\/5$/, { id: 5, qualityProfileId: 5, movieFile: { id: 40 } }],
+    ['PUT', /movie\/5/, {}],
+    ['DELETE', /moviefile\/40/, null],
+    ['POST', /command/, {}],
+  ])
+  t.after(m.restore)
+  await performAction({ action: 'downgrade', kind: 'movie', arrId: 5, profileId: 4 }, svc, null)
+  assert.deepEqual(m.calls.map((c) => `${c.method} ${c.path}`), ['GET /api/v3/movie/5', 'PUT /api/v3/movie/5', 'DELETE /api/v3/moviefile/40', 'POST /api/v3/command'])
+  assert.equal(m.calls[1].body.qualityProfileId, 4)
+  assert.deepEqual(m.calls[3].body, { name: 'MoviesSearch', movieIds: [5] })
+})
+
+test('downgrade refuses series and a missing profile before touching anything', async (t) => {
+  const m = mockFetch([])
+  t.after(m.restore)
+  await assert.rejects(performAction({ action: 'downgrade', kind: 'tv', arrId: 5, profileId: 4 }, svc, null), /for movies/)
+  await assert.rejects(performAction({ action: 'downgrade', kind: 'movie', arrId: 5 }, svc, null), /quality profile/)
+  await assert.rejects(performAction({ action: 'nuke', kind: 'movie', arrId: 5 }, svc, null), /Unknown action/)
+  assert.equal(m.calls.length, 0)
+})
+
+test('an arr error stops the action', async (t) => {
+  const m = mockFetch([['GET', /episodefile/, { __status: 500 }]])
+  t.after(m.restore)
+  await assert.rejects(performAction({ action: 'delete', unit: 'season', kind: 'tv', arrId: 4, seasonNumber: 1 }, svc, null), /500/)
+  assert.ok(!m.calls.some((c) => c.method !== 'GET'))
+})

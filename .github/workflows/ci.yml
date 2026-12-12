@@ -27,3 +27,6 @@ jobs:
 
       - name: Server syntax check
         run: find server -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Tests
+        run: npm test
