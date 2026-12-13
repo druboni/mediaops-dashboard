@@ -19,7 +19,7 @@ import { ReencodeDialog, EncodeJobs, EncodeHistory, useEncodeStatus } from '../c
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-type Lens = 'recommended' | 'seasons' | 'never-played' | 'stale' | 'downgrade' | 'reencode' | 'largest' | 'duplicates' | 'orphans'
+type Lens = 'recommended' | 'seasons' | 'never-played' | 'stale' | 'downgrade' | 'reencode' | 'movies' | 'largest' | 'duplicates' | 'orphans'
 
 interface Candidate {
   key: string
@@ -135,6 +135,11 @@ const LENS_META: Record<Lens, { label: string; blurb: string; needs: LensNeed }>
     blurb: 'Was watched once, but not for a long time.',
     needs: 'watch',
   },
+  movies: {
+    label: 'Movies',
+    blurb: 'Every movie with files, largest first. Search for a title, tick it, and press Re-encode to shrink it in place.',
+    needs: 'none',
+  },
   largest: {
     label: 'Largest Files',
     blurb: 'The biggest things on disk, regardless of whether anyone watches them.',
@@ -162,7 +167,7 @@ const lensBlocked = (lens: Lens, sources?: ReclaimResponse['sources']) => {
   return false
 }
 
-const LENS_ORDER: Lens[] = ['recommended', 'seasons', 'never-played', 'stale', 'downgrade', 'reencode', 'largest', 'duplicates', 'orphans']
+const LENS_ORDER: Lens[] = ['recommended', 'seasons', 'never-played', 'stale', 'downgrade', 'reencode', 'movies', 'largest', 'duplicates', 'orphans']
 
 // ── Confirm modal ──────────────────────────────────────────────────────────
 
@@ -335,6 +340,7 @@ export default function Reclaim() {
   const [staleMonths, setStaleMonths] = useState(12)
   const [sortKey, setSortKey] = useState<SortKey>('score')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
+  const [search, setSearch] = useState('')
 
   const enabled = enabledServices.includes('radarr') || enabledServices.includes('sonarr')
   const { data: encodeStatus } = useEncodeStatus()
@@ -354,8 +360,9 @@ export default function Reclaim() {
     () =>
       (data?.candidates ?? [])
         .filter((c) => c.lenses.includes(lens))
+        .filter((c) => !search.trim() || c.title.toLowerCase().includes(search.trim().toLowerCase()))
         .sort((a, b) => compareCandidates(a, b, sortKey, sortDir, lens)),
-    [data, lens, sortKey, sortDir]
+    [data, lens, sortKey, sortDir, search]
   )
 
   // Clicking the active column flips direction; clicking a new one switches to
@@ -568,6 +575,22 @@ export default function Reclaim() {
           <span className="text-gray-600"> Connect Marquee to factor in who requested what.</span>
         )}
       </p>
+
+      {/* Ticks are cleared on every change so an action never touches rows the search hides. */}
+      <div className="mb-4 flex items-center gap-3">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => { setSearch(e.target.value); setSelectedKeys(new Set()) }}
+          placeholder="Search titles…"
+          className="w-64 bg-gray-900 border border-gray-800 rounded-lg px-3 py-1.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-gray-600"
+        />
+        {search.trim() && (
+          <span className="text-xs text-gray-500">
+            {rows.length} match{rows.length === 1 ? '' : 'es'}
+          </span>
+        )}
+      </div>
 
       {/* Goal */}
       {lens === 'recommended' && data && data.lensTotals.recommended.count > 0 && (

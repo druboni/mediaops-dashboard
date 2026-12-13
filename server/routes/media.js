@@ -803,11 +803,16 @@ export default async function mediaRoutes(fastify) {
     const bySize = [...items].sort((a, b) => b.size - a.size)
     for (const item of bySize.filter((i) => i.unit !== 'season').slice(0, 50)) item.lenses.push('largest')
 
+    // Movies: every movie with files, so any one can be picked (mostly for re-encode).
+    for (const item of items) if (item.unit === 'movie') item.lenses.push('movies')
+
     // Cap per lens rather than globally. A single global cut ordered by size
     // silently drops the tail of a small lens — a 6-item orphan list showing 5
     // rows while its tab still said 6 — because large items from other lenses
     // fill the budget first.
-    const LENSES = ['recommended', 'seasons', 'never-played', 'stale', 'downgrade', 'reencode', 'largest', 'duplicates', 'orphans']
+    const LENSES = ['recommended', 'seasons', 'never-played', 'stale', 'downgrade', 'reencode', 'movies', 'largest', 'duplicates', 'orphans']
+    // Movies is a browse list, searched in the UI, so it isn't capped.
+    const UNCAPPED = new Set(['movies'])
     const rank = {
       recommended: (a, b) => b.score - a.score,
       downgrade: (a, b) => b.downgrade.saving - a.downgrade.saving,
@@ -816,7 +821,7 @@ export default async function mediaRoutes(fastify) {
     const selected = new Map()
     for (const lens of LENSES) {
       const order = rank[lens] ?? ((a, b) => b.size - a.size)
-      for (const item of items.filter((i) => i.lenses.includes(lens)).sort(order).slice(0, limit)) {
+      for (const item of items.filter((i) => i.lenses.includes(lens)).sort(order).slice(0, UNCAPPED.has(lens) ? undefined : limit)) {
         selected.set(item.key, item)
       }
     }
