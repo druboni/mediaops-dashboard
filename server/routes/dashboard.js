@@ -101,7 +101,8 @@ async function getLidarrData(url, key) {
   const [status, artists, history] = await Promise.all([
     safeFetch(`${url}/api/v1/system/status`, { headers: arrH(key) }),
     safeFetch(`${url}/api/v1/artist`, { headers: arrH(key) }),
-    safeFetch(`${url}/api/v1/history?pageSize=5&sortKey=date&sortDirection=descending&eventType=downloadImported`, { headers: arrH(key) }),
+    // Lidarr only accepts the number: 8 = downloadImported (the name gets a 400).
+    safeFetch(`${url}/api/v1/history?pageSize=5&sortKey=date&sortDirection=descending&eventType=8`, { headers: arrH(key) }),
   ])
   const artistData = artists.ok && Array.isArray(artists.data) ? artists.data : []
   return {
