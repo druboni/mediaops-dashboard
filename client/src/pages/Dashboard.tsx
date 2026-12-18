@@ -32,8 +32,12 @@ interface DashboardData {
     viewOffset: number; duration: number | null
     videoCodec: string | null; videoResolution: string | null; audioCodec: string | null
     playMethod: string
+    bandwidthKbps?: number | null; location?: string | null
   }[]
-  recentlyAdded:      { title: string; subtitle?: string; year?: number; type: string; service: string; date: string }[]
+  // Per Plex user: bandwidth their streams use now and bytes sent in the last 24 h
+  // (null when Plex's bandwidth log couldn't be read).
+  plexUserBandwidth?: { user: string; kbps: number; streams: number; remote: boolean; bytes24h: number | null }[]
+  recentlyAdded:     { title: string; subtitle?: string; year?: number; type: string; service: string; date: string }[]
   recentlyDownloaded: { name: string; date: string; size: number; client: string }[]
   recentlyPlayed:     { title: string; subtitle?: string; type: string; user: string; date: string }[]
   pendingRequests:    { id: number; title: string; type: string; requestedBy: string }[]
@@ -133,6 +137,10 @@ function formatSize(bytes: number): string {
   if (bytes >= 1_073_741_824) return `${(bytes / 1_073_741_824).toFixed(1)} GB`
   if (bytes >= 1_048_576)     return `${(bytes / 1_048_576).toFixed(0)} MB`
   return `${Math.round(bytes / 1024)} KB`
+}
+// Plex reports stream bandwidth in kbps; show it the way video bitrates are usually quoted.
+function formatKbps(kbps: number): string {
+  return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${Math.round(kbps)} kbps`
 }
 function formatSpeed(bps: number): string {
   if (bps >= 1_048_576) return `${(bps / 1_048_576).toFixed(1)} MB/s`
@@ -398,6 +406,7 @@ export default function Dashboard() {
       {data.plexStreams.length > 0 && (
         <section className="mb-8">
           <h2 className="section-label">Active Streams</h2>
+            {!!data.plexUserBandwidth?.length && <UserBandwidth users={data.plexUserBandwidth} />}
             <div className="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
               {data.plexStreams.map((s, i) => {
                 const pct = s.duration ? Math.round((s.viewOffset / s.duration) * 100) : null
@@ -425,9 +434,14 @@ export default function Dashboard() {
                       <span className={`text-xs shrink-0 mt-0.5 ${s.state === 'playing' ? 'text-green-400' : 'text-yellow-400'}`}>{s.state}</span>
                     </div>
                     <div className="flex items-center justify-between gap-3 text-xs text-gray-500">
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
                         {codec && <span>{codec}</span>}
                         <span className={`capitalize ${methodColor}`}>{s.playMethod}</span>
+                        {s.bandwidthKbps != null && (
+                          <span className="tabular-nums" title={s.location === 'wan' ? 'Remote stream (over the internet)' : s.location === 'lan' ? 'Local network stream' : undefined}>
+                            {formatKbps(s.bandwidthKbps)}{s.location === 'wan' ? ' · remote' : s.location === 'lan' ? ' · local' : ''}
+                          </span>
+                        )}
                       </div>
                       {s.duration && <span className="shrink-0 tabular-nums">{formatDuration(s.viewOffset)} / {formatDuration(s.duration)}</span>}
                     </div>
@@ -939,6 +953,40 @@ function DownloadRow({ label, ok, dlSpeed, upSpeed, active }: {
               {upSpeed !== undefined && <span className="text-blue-400">↑ {formatSpeed(upSpeed)}</span>}
             </>
         }
+      </div>
+    </div>
+  )
+}
+
+// Data per Plex user: what their streams use right now, and what Plex sent them
+// in the last 24 hours. Users not streaming now appear (dimmed) when they used
+// 100 MB or more in that time.
+function UserBandwidth({ users }: { users: NonNullable<DashboardData['plexUserBandwidth']> }) {
+  const totalKbps = users.reduce((s, u) => s + u.kbps, 0)
+  const has24h = users.some((u) => u.bytes24h != null)
+  return (
+    <div className="bg-gray-900 border border-gray-800 rounded-lg mb-3">
+      <div className="px-4 py-2 flex items-center justify-between gap-3 text-[11px] uppercase tracking-wide text-gray-500 border-b border-gray-800">
+        <span>Data by user</span>
+        <span className="flex gap-4 tabular-nums normal-case tracking-normal">
+          <span className="w-24 text-right">Now · {formatKbps(totalKbps)}</span>
+          {has24h && <span className="w-16 text-right">Last 24 h</span>}
+        </span>
+      </div>
+      <div className="divide-y divide-gray-800">
+        {users.map((u) => (
+          <div key={u.user} className={`px-4 py-2 flex items-center justify-between gap-3 text-sm ${u.streams ? '' : 'opacity-60'}`}>
+            <div className="min-w-0 flex items-center gap-2">
+              <span className="text-white truncate">{u.user}</span>
+              {u.streams > 1 && <span className="text-xs text-gray-500 shrink-0">{u.streams} streams</span>}
+              {u.remote && <span className="text-[10px] text-blue-300 bg-blue-900/40 rounded px-1.5 py-0.5 shrink-0">remote</span>}
+            </div>
+            <div className="flex gap-4 text-xs tabular-nums shrink-0">
+              <span className={`w-24 text-right ${u.streams ? 'text-green-400' : 'text-gray-600'}`}>{u.streams ? formatKbps(u.kbps) : 'idle'}</span>
+              {has24h && <span className="w-16 text-right text-gray-400">{u.bytes24h != null ? formatSize(u.bytes24h) : '—'}</span>}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   )

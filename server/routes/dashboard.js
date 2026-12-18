@@ -336,13 +336,32 @@ async function getPlexLibraryCounts(url, headers) {
   return Object.keys(counts).length ? counts : null
 }
 
+// Bytes Plex has sent each account in the last 24 hours, from its own
+// bandwidth log (timespan=4 = hourly buckets, about 30 days of them; the
+// current hour's bucket is partial). The answer is a few thousand rows, so it
+// is cached for 5 minutes. Keyed by account id.
+let plexBytes24h = { at: 0, url: null, byAccount: null }
+async function getPlexBytes24h(url, headers) {
+  if (plexBytes24h.url === url && Date.now() - plexBytes24h.at < 5 * 60_000) return plexBytes24h.byAccount
+  const r = await safeFetch(`${url}/statistics/bandwidth?timespan=4`, { headers }, 10_000)
+  if (!r.ok) return plexBytes24h.url === url ? plexBytes24h.byAccount : null
+  const since = Date.now() / 1000 - 24 * 3600
+  const byAccount = {}
+  for (const row of r.data?.MediaContainer?.StatisticsBandwidth ?? []) {
+    if (row.at >= since) byAccount[row.accountID] = (byAccount[row.accountID] || 0) + (row.bytes || 0)
+  }
+  plexBytes24h = { at: Date.now(), url, byAccount }
+  return byAccount
+}
+
 async function getPlexData(url, token) {
   const headers = { 'X-Plex-Token': token, Accept: 'application/json' }
-  const [identity, sessions, accounts, history] = await Promise.all([
+  const [identity, sessions, accounts, history, bytes24h] = await Promise.all([
     safeFetch(`${url}/identity`, { headers }),
     safeFetch(`${url}/status/sessions`, { headers }),
     safeFetch(`${url}/accounts`, { headers }),
     safeFetch(`${url}/status/sessions/history/all?sort=viewedAt:desc&limit=20`, { headers }),
+    getPlexBytes24h(url, headers),
   ])
 
   // Build accountID → display name map
@@ -364,6 +383,30 @@ async function getPlexData(url, token) {
         date:     new Date(h.viewedAt * 1000).toISOString(),
       }))
     : []
+
+  // Per user: what their streams use right now (Plex's Session.bandwidth, kbps)
+  // and what Plex has sent them in the last 24 hours. Users not streaming now
+  // are listed too when they used 100 MB or more in that time.
+  const users = new Map()
+  const userRow = (id, name) => {
+    const key = String(id ?? name)
+    if (!users.has(key)) users.set(key, { user: name, kbps: 0, streams: 0, remote: false, bytes24h: null })
+    return users.get(key)
+  }
+  for (const m of meta) {
+    const u = userRow(m.User?.id, m.User?.title || 'Unknown')
+    u.streams++
+    u.kbps += m.Session?.bandwidth || 0
+    if (m.Session?.location === 'wan') u.remote = true
+  }
+  if (bytes24h) {
+    for (const [id, bytes] of Object.entries(bytes24h)) {
+      if (users.has(id)) users.get(id).bytes24h = bytes
+      else if (bytes >= 100e6) userRow(id, accountMap[id] || `user#${id}`).bytes24h = bytes
+    }
+    for (const u of users.values()) u.bytes24h ??= 0
+  }
+  const userBandwidth = [...users.values()].sort((a, b) => b.kbps - a.kbps || (b.bytes24h ?? 0) - (a.bytes24h ?? 0))
 
   return {
     health: identity.ok ? { ok: true, ...(plexVersion ? { version: plexVersion } : {}) } : { ok: false, error: identity.error },
@@ -394,8 +437,11 @@ async function getPlexData(url, token) {
         videoResolution: media.videoResolution || null,
         audioCodec: media.audioCodec || null,
         playMethod,
+        bandwidthKbps: m.Session?.bandwidth ?? null,
+        location: m.Session?.location || null,
       }
     }),
+    userBandwidth,
   }
 }
 
@@ -588,6 +634,7 @@ export default async function dashboardRoutes(fastify) {
         slskd:       on('slskd') && slskd ? { ok: slskd.health.ok, dlSpeed: slskd.dlSpeed ?? 0, active: slskd.activeCount ?? 0 } : null,
       },
       plexStreams: plex?.streamDetails || [],
+      plexUserBandwidth: plex?.userBandwidth || [],
       recentlyAdded,
       recentlyDownloaded,
       // Plex history is the source of truth; merge Tautulli entries as a supplement
