@@ -394,7 +394,9 @@ async function getPlexData(url, token) {
     return users.get(key)
   }
   for (const m of meta) {
-    const u = userRow(m.User?.id, m.User?.title || 'Unknown')
+    // Same name as Recently Played and the idle rows (the account name), so a
+    // user's row doesn't change label when they start watching.
+    const u = userRow(m.User?.id, accountMap[m.User?.id] || m.User?.title || 'Unknown')
     u.streams++
     u.kbps += m.Session?.bandwidth || 0
     if (m.Session?.location === 'wan') u.remote = true
