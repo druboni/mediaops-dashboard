@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, pickSmaller, deleteMovieFile, performAction } from '../server/reclaimSmart.js'
+import { fixMovie } from '../server/plexAddedAt.js'
 import { mockFetch } from './helpers.mjs'
 
 const DAY = 86_400_000
@@ -231,4 +232,25 @@ test('an arr error stops the action', async (t) => {
   t.after(m.restore)
   await assert.rejects(performAction({ action: 'delete', unit: 'season', kind: 'tv', arrId: 4, seasonNumber: 1 }, svc, null), /500/)
   assert.ok(!m.calls.some((c) => c.method !== 'GET'))
+})
+
+// ── Plex added date ──────────────────────────────────────────────────────────
+
+test('fixMovie puts the original added date back, or the release date without one', async (t) => {
+  const cutoff = NOW
+  const item = (addedAt) => ({ ratingKey: '7', addedAt, originallyAvailableAt: '1999-05-01', Guid: [{ id: 'tmdb://99' }] })
+  const run = async (addedAt, entry) => {
+    const set = []
+    const plex = {
+      get: async (p) => (p === '/library/sections' ? { Directory: [{ key: '1', type: 'movie' }] } : { Metadata: [item(addedAt)] }),
+      setAddedAt: async (...a) => { set.push(a) },
+    }
+    const m = mockFetch([['GET', /movie\/5$/, { title: 'Film', year: 1999, tmdbId: 99 }]])
+    try { await fixMovie(plex, svc, { movieId: 5, ...entry }, cutoff) } finally { m.restore() }
+    return set
+  }
+  const after = NOW / 1000 + 600, before = NOW / 1000 - 600
+  assert.deepEqual(await run(after, { addedAt: 1_700_000_000 }), [['1', 1, '7', 1_700_000_000]])
+  assert.deepEqual(await run(after, {}), [['1', 1, '7', Date.UTC(1999, 4, 1, 12) / 1000]])
+  assert.deepEqual(await run(before, { addedAt: 1_700_000_000 }), [], 'date already old: left alone')
 })

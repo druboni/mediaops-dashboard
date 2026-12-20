@@ -418,7 +418,7 @@ export default function Reclaim() {
   const act = (action: 'delete' | 'keep' | 'downgrade', c: Candidate, extra: Record<string, unknown> = {}) =>
     api.post('/media/reclaim/action', {
       action, unit: c.unit, proxyBase: c.proxyBase, arrId: c.arrId,
-      seasonNumber: c.seasonNumber, mediaId: c.mediaId, ...extra,
+      seasonNumber: c.seasonNumber, mediaId: c.mediaId, title: c.title, ...extra,
     })
 
   // Both bulk actions run sequentially rather than in parallel — a hundred

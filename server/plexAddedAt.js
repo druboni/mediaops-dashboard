@@ -13,7 +13,8 @@ import { addLog } from './logBuffer.js'
 // Added row sorts seasons by.
 //
 // Only episodes that aired before the replacement are touched, so a genuinely
-// new episode of a running show still appears. An entry is dropped after
+// new episode of a running show still appears. A movie entry that carries its
+// original `addedAt` (Reclaim → Downgrade) gets that back instead. An entry is dropped after
 // KEEP_DAYS, by which time the downloads have long finished or failed.
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -34,10 +35,11 @@ function save(list) {
 
 /**
  * Remember a replacement. entry: { app: 'sonarr', seriesId, seasonNumber, title }
- * or { app: 'radarr', movieId, title }.
+ * or { app: 'radarr', movieId, title, addedAt? }, where addedAt is the date Plex
+ * had before the swap (epoch seconds, from movieAddedAt).
  */
 export function trackReplacement(entry) {
-  save([...load(), { ...entry, replacedAt: new Date().toISOString() }])
+  save([...load(), { replacedAt: new Date().toISOString(), ...entry }])
 }
 
 function plexClient(svc) {
@@ -99,13 +101,20 @@ async function fixSeason(plex, sonarr, entry, cutoff) {
   return fixed
 }
 
-async function fixMovie(plex, radarr, entry, cutoff) {
+/** When Plex says a Radarr movie was added (epoch seconds), or null if it isn't in Plex. */
+export async function movieAddedAt(plexSvc, radarr, movieId) {
+  const movie = await arrGet(radarr, `/movie/${movieId}`)
+  const item = await findByGuid(plexClient(plexSvc), 'movie', movie.title, `tmdb://${movie.tmdbId}`)
+  return item?.addedAt ?? null
+}
+
+export async function fixMovie(plex, radarr, entry, cutoff) {
   const movie = await arrGet(radarr, `/movie/${entry.movieId}`)
   const item = await findByGuid(plex, 'movie', movie.title, `tmdb://${movie.tmdbId}`)
   if (!item || item.addedAt * 1000 <= cutoff) return 0
-  const released = airEpoch(item.originallyAvailableAt) ?? airEpoch(`${movie.year}-01-01`)
-  if (!released) return 0
-  await plex.setAddedAt(item.sectionId, 1, item.ratingKey, released)
+  const date = entry.addedAt ?? airEpoch(item.originallyAvailableAt) ?? airEpoch(`${movie.year}-01-01`)
+  if (!date) return 0
+  await plex.setAddedAt(item.sectionId, 1, item.ratingKey, date)
   return 1
 }
 

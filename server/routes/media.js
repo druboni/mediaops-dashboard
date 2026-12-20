@@ -1,6 +1,7 @@
 import { requireAuth } from '../middleware/auth.js'
 import { getConfig } from './config.js'
 import { watchHistory, overseerrRequests, requestInfo, keepTagId, regret, scoreFor, explain, seasonCandidates, downgradeCandidate, performAction } from '../reclaimSmart.js'
+import { movieAddedAt, trackReplacement } from '../plexAddedAt.js'
 
 // One title, every service that knows something about it.
 //
@@ -877,11 +878,21 @@ export default async function mediaRoutes(fastify) {
     const arrId = Number(b.arrId)
     if (!Number.isInteger(arrId)) return reply.status(400).send({ error: 'arrId required' })
     try {
+      // A downgraded movie is an old one: note its date before the file goes, so
+      // the sweep can put it back when the smaller copy lands (plexAddedAt.js).
+      const plex = config.services.plex
+      const addedAt = b.action === 'downgrade' && target.proxyBase === 'radarr' && plex?.enabled
+        ? await movieAddedAt(plex, target.svc, arrId).catch(() => null)
+        : null
+      const replacedAt = new Date().toISOString()
       const result = await performAction({
         action: b.action, unit: b.unit, kind: target.kind, arrId,
         seasonNumber: b.seasonNumber != null ? Number(b.seasonNumber) : undefined,
         mediaId: b.mediaId ?? null,
       }, target.svc, config.services.overseerr?.enabled ? config.services.overseerr : null)
+      if (b.action === 'downgrade' && target.proxyBase === 'radarr') {
+        trackReplacement({ app: 'radarr', movieId: arrId, title: `${b.title ?? `Movie ${arrId}`} (downgrade)`, ...(addedAt ? { addedAt } : {}), replacedAt })
+      }
       return { ok: true, ...result }
     } catch (err) {
       return reply.status(502).send({ ok: false, error: err.message })
