@@ -24,6 +24,9 @@ const PENDING_PATH = join(CONFIG_DIR, 'plex-added-at-pending.json')
 const CHECK_EVERY_MS = 10 * 60_000
 const KEEP_DAYS = 14
 const DAY = 86_400_000
+// Plex can stamp addedAt in its server's local time as if it were UTC (8 hours
+// behind here), so a re-added item may look older than the swap that re-added it.
+const CLOCK_SLACK = DAY / 2
 
 function load() {
   try { return JSON.parse(readFileSync(PENDING_PATH, 'utf8')) } catch { return [] }
@@ -66,13 +69,22 @@ const arrGet = async (svc, path) => {
   return res.json()
 }
 
-/** The Plex item in a section of `type` ('show'/'movie') whose guids include `guid`. */
-async function findByGuid(plex, type, title, guid) {
+/**
+ * The Plex item in a section of `type` ('show'/'movie') whose guids include `guid`.
+ * Plex may use another title (Radarr's "Friday the 13th Part VII - The New Blood"
+ * is "Friday the 13th: The New Blood"), so a failed search falls back to
+ * everything from around that year.
+ */
+async function findByGuid(plex, type, title, guid, year) {
   const sections = (await plex.get('/library/sections')).Directory.filter((d) => d.type === type)
-  for (const s of sections) {
-    const found = await plex.get(`/library/sections/${s.key}/search?type=${type === 'show' ? 2 : 1}&query=${encodeURIComponent(title)}&includeGuids=1`)
-    const hit = (found.Metadata ?? []).find((m) => (m.Guid ?? []).some((g) => g.id === guid))
-    if (hit) return { ...hit, sectionId: s.key }
+  const t = type === 'show' ? 2 : 1
+  const queries = [(key) => `/library/sections/${key}/search?type=${t}&query=${encodeURIComponent(title)}&includeGuids=1`]
+  if (year) queries.push((key) => `/library/sections/${key}/all?type=${t}&year=${year - 1},${year},${year + 1}&includeGuids=1`)
+  for (const query of queries) {
+    for (const s of sections) {
+      const hit = ((await plex.get(query(s.key))).Metadata ?? []).find((m) => (m.Guid ?? []).some((g) => g.id === guid))
+      if (hit) return { ...hit, sectionId: s.key }
+    }
   }
   return null
 }
@@ -82,14 +94,14 @@ const airEpoch = (date) => (date ? Math.floor(Date.parse(`${date}T12:00:00Z`) / 
 
 async function fixSeason(plex, sonarr, entry, cutoff) {
   const series = await arrGet(sonarr, `/series/${entry.seriesId}`)
-  const show = await findByGuid(plex, 'show', series.title, `tvdb://${series.tvdbId}`)
+  const show = await findByGuid(plex, 'show', series.title, `tvdb://${series.tvdbId}`, series.year)
   if (!show) return 0
   const leaves = (await plex.get(`/library/metadata/${show.ratingKey}/allLeaves`)).Metadata ?? []
   const season = leaves.filter((e) => e.parentIndex === entry.seasonNumber)
   let fixed = 0
   for (const e of season) {
     const aired = airEpoch(e.originallyAvailableAt)
-    if (e.addedAt * 1000 <= cutoff || !aired || aired * 1000 >= cutoff - DAY) continue
+    if (e.addedAt * 1000 <= cutoff - CLOCK_SLACK || !aired || aired * 1000 >= cutoff - DAY) continue
     await plex.setAddedAt(show.sectionId, 4, e.ratingKey, aired)
     e.addedAt = aired
     fixed++
@@ -104,16 +116,16 @@ async function fixSeason(plex, sonarr, entry, cutoff) {
 /** When Plex says a Radarr movie was added (epoch seconds), or null if it isn't in Plex. */
 export async function movieAddedAt(plexSvc, radarr, movieId) {
   const movie = await arrGet(radarr, `/movie/${movieId}`)
-  const item = await findByGuid(plexClient(plexSvc), 'movie', movie.title, `tmdb://${movie.tmdbId}`)
+  const item = await findByGuid(plexClient(plexSvc), 'movie', movie.title, `tmdb://${movie.tmdbId}`, movie.year)
   return item?.addedAt ?? null
 }
 
 export async function fixMovie(plex, radarr, entry, cutoff) {
   const movie = await arrGet(radarr, `/movie/${entry.movieId}`)
-  const item = await findByGuid(plex, 'movie', movie.title, `tmdb://${movie.tmdbId}`)
-  if (!item || item.addedAt * 1000 <= cutoff) return 0
+  const item = await findByGuid(plex, 'movie', movie.title, `tmdb://${movie.tmdbId}`, movie.year)
+  if (!item || item.addedAt * 1000 <= cutoff - CLOCK_SLACK) return 0
   const date = entry.addedAt ?? airEpoch(item.originallyAvailableAt) ?? airEpoch(`${movie.year}-01-01`)
-  if (!date) return 0
+  if (!date || date === item.addedAt) return 0
   await plex.setAddedAt(item.sectionId, 1, item.ratingKey, date)
   return 1
 }

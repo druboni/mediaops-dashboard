@@ -239,18 +239,22 @@ test('an arr error stops the action', async (t) => {
 test('fixMovie puts the original added date back, or the release date without one', async (t) => {
   const cutoff = NOW
   const item = (addedAt) => ({ ratingKey: '7', addedAt, originallyAvailableAt: '1999-05-01', Guid: [{ id: 'tmdb://99' }] })
-  const run = async (addedAt, entry) => {
+  const run = async (addedAt, entry, searchFinds = true) => {
     const set = []
     const plex = {
-      get: async (p) => (p === '/library/sections' ? { Directory: [{ key: '1', type: 'movie' }] } : { Metadata: [item(addedAt)] }),
+      get: async (p) => (p === '/library/sections' ? { Directory: [{ key: '1', type: 'movie' }] }
+        : p.includes('/search?') && !searchFinds ? {} : { Metadata: [item(addedAt)] }),
       setAddedAt: async (...a) => { set.push(a) },
     }
     const m = mockFetch([['GET', /movie\/5$/, { title: 'Film', year: 1999, tmdbId: 99 }]])
     try { await fixMovie(plex, svc, { movieId: 5, ...entry }, cutoff) } finally { m.restore() }
     return set
   }
-  const after = NOW / 1000 + 600, before = NOW / 1000 - 600
+  const after = NOW / 1000 + 600, before = NOW / 1000 - 86_400
   assert.deepEqual(await run(after, { addedAt: 1_700_000_000 }), [['1', 1, '7', 1_700_000_000]])
   assert.deepEqual(await run(after, {}), [['1', 1, '7', Date.UTC(1999, 4, 1, 12) / 1000]])
   assert.deepEqual(await run(before, { addedAt: 1_700_000_000 }), [], 'date already old: left alone')
+  assert.deepEqual(await run(after - 8 * 3600, { addedAt: 1_700_000_000 }), [['1', 1, '7', 1_700_000_000]], 'Plex stamps 8 hours behind')
+  assert.deepEqual(await run(NOW / 1000 - 3600, { addedAt: NOW / 1000 - 3600 }), [], 'already the right date')
+  assert.deepEqual(await run(after, { addedAt: 1_700_000_000 }, false), [['1', 1, '7', 1_700_000_000]], 'Plex uses another title')
 })
