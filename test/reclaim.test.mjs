@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, pickSmaller, performAction } from '../server/reclaimSmart.js'
+import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, pickSmaller, deleteMovieFile, performAction } from '../server/reclaimSmart.js'
 import { mockFetch } from './helpers.mjs'
 
 const DAY = 86_400_000
@@ -196,6 +196,26 @@ test('downgrade creates the Compact profile once: no remux or 4K, size limit sco
   assert.deepEqual(made.items.map((i) => i.allowed), [true, false, true])
   assert.deepEqual(made.formatItems.at(-1), { format: 4, name: 'Over 10 GB', score: -10000 })
   assert.equal(m.calls.find((c) => c.method === 'PUT').body.qualityProfileId, 12)
+})
+
+test('deleteMovieFile: a slow recycle-bin copy is waited for, not failed', async (t) => {
+  const slow = () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }) }
+  let checks = 0
+  const m = mockFetch([
+    ['DELETE', /moviefile\/40/, slow],
+    ['GET', /movie\/5$/, () => (++checks < 3 ? MOVIE : { ...MOVIE, movieFile: undefined })],
+  ])
+  t.after(m.restore)
+  assert.equal(await deleteMovieFile(svc, 5, 40, { wait: 1000, every: 5 }), true)
+  assert.equal(checks, 3)
+  m.restore()
+  const stuck = mockFetch([['DELETE', /moviefile/, slow], ['GET', /movie\/5$/, MOVIE]])
+  t.after(stuck.restore)
+  assert.equal(await deleteMovieFile(svc, 5, 40, { wait: 30, every: 5 }), false)
+  stuck.restore()
+  const broken = mockFetch([['DELETE', /moviefile/, { __status: 500 }]])
+  t.after(broken.restore)
+  await assert.rejects(deleteMovieFile(svc, 5, 40), /500/)
 })
 
 test('downgrade refuses series before touching anything', async (t) => {

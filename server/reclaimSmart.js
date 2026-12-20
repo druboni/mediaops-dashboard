@@ -290,6 +290,28 @@ async function arr(svc, method, path, body, timeout = 30000, strict = false) {
   return text ? JSON.parse(text) : null
 }
 
+/**
+ * Delete a movie's file and wait for it to go, so a bulk run removes one at a
+ * time. With Radarr's recycle bin on, the file is copied there first, which can
+ * outlast the request; the copy carries on, so a timeout means "keep checking".
+ * Returns false if it's still there at the end of the wait.
+ */
+export async function deleteMovieFile(svc, movieId, fileId, { request = 60_000, wait = 180_000, every = 10_000 } = {}) {
+  try {
+    await arr(svc, 'DELETE', `/api/v3/moviefile/${fileId}`, undefined, request)
+    return true
+  } catch (err) {
+    if (err.name !== 'TimeoutError') throw err
+  }
+  const until = Date.now() + wait
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, every))
+    const movie = await arr(svc, 'GET', `/api/v3/movie/${movieId}`).catch(() => undefined)
+    if (movie !== undefined && movie?.movieFile?.id !== fileId) return true
+  }
+  return false
+}
+
 /** Clear Overseerr's record so the title can be requested again later. Best effort. */
 async function clearOverseerr(overseerr, mediaId) {
   if (!overseerr?.enabled || !mediaId) return false
@@ -360,8 +382,8 @@ export async function performAction({ action, unit, kind, arrId, seasonNumber, m
       await arr(svc, 'PUT', `/api/v3/movie/${arrId}`, movie)
       throw err
     }
-    if (movie.movieFile?.id) await arr(svc, 'DELETE', `/api/v3/moviefile/${movie.movieFile.id}`, undefined, 120000)
-    return { done: `Downloading ${pick.title} (${(pick.size / GB).toFixed(1)} GB), old file deleted` }
+    const gone = movie.movieFile?.id ? await deleteMovieFile(svc, arrId, movie.movieFile.id) : true
+    return { done: `Downloading ${pick.title} (${(pick.size / GB).toFixed(1)} GB), old file ${gone ? 'deleted' : 'still moving to the recycle bin'}` }
   }
 
   throw new Error(`Unknown action: ${action}`)
