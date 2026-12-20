@@ -213,13 +213,76 @@ export function downgradeCandidate(c, raw, now) {
   return { saving: Math.round(saving), estimate: Math.round(estimate), movieFileId: raw.movieFile?.id ?? null }
 }
 
+// Downgraded movies go on a "1080p Compact" profile: a copy of HD-1080p without
+// remuxes, plus a custom format that rejects anything over the size limit. The
+// plain HD-1080p profile ranks remuxes highest, so it swapped one 20 GB file for
+// another.
+export const COMPACT_PROFILE = '1080p Compact'
+const COMPACT_MAX_GB = 10
+const COMPACT_FORMAT = `Over ${COMPACT_MAX_GB} GB`
+const FOREIGN = ' (foreign original)'
+const RELEASE_TIMEOUT_MS = 180_000
+// Rejections that only say "you already have a file", which won't be true once it's deleted.
+const UPGRADE_ONLY = /existing file|upgrade|cutoff|already meets|in queue/i
+const NOT_THE_MOVIE = /\b(extras?|bonus|sample)\b/i
+// Below this a 1080p copy looks poor; only used when there's nothing bigger.
+const MIN_BYTES_PER_MIN = 25_000_000
+
+const itemNames = (item) => (item.quality ? [item.quality.name] : (item.items ?? []).map((i) => i.quality.name))
+
+/** The Compact profile's id in this Radarr, created from HD-1080p the first time. */
+async function ensureCompactProfile(svc, currentProfileId) {
+  const profiles = await arr(svc, 'GET', '/api/v3/qualityprofile')
+  // Foreign films have their own profiles with looser language rules; keep them.
+  const suffix = profiles.find((p) => p.id === currentProfileId)?.name.endsWith(FOREIGN) ? FOREIGN : ''
+  const existing = profiles.find((p) => p.name === COMPACT_PROFILE + suffix)
+  if (existing) return existing.id
+  const base = profiles.find((p) => p.name === `HD-1080p${suffix}`)
+  if (!base) throw new Error(`No "HD-1080p${suffix}" quality profile to copy`)
+
+  let format = (await arr(svc, 'GET', '/api/v3/customformat')).find((f) => f.name === COMPACT_FORMAT)
+  if (!format) {
+    const schema = (await arr(svc, 'GET', '/api/v3/customformat/schema')).find((x) => x.implementation === 'SizeSpecification')
+    if (!schema) throw new Error('This Radarr has no size custom format')
+    format = await arr(svc, 'POST', '/api/v3/customformat', {
+      name: COMPACT_FORMAT,
+      includeCustomFormatWhenRenaming: false,
+      specifications: [{
+        ...schema, name: COMPACT_FORMAT, negate: false, required: true,
+        fields: schema.fields.map((f) => ({ ...f, value: f.name === 'min' ? COMPACT_MAX_GB : 1000 })),
+      }],
+    })
+  }
+  const { id, ...copy } = base
+  const created = await arr(svc, 'POST', '/api/v3/qualityprofile', {
+    ...copy,
+    name: COMPACT_PROFILE + suffix,
+    items: copy.items.map((i) => (itemNames(i).some((n) => /remux|2160|disk|raw/i.test(n)) ? { ...i, allowed: false } : i)),
+    formatItems: [
+      ...copy.formatItems.filter((f) => f.format !== format.id),
+      { format: format.id, name: COMPACT_FORMAT, score: -10000 },
+    ],
+  })
+  return created.id
+}
+
+/** Radarr's favourite release the movie's profile accepts that is clearly smaller than `size`. */
+export function pickSmaller(releases, size, runtime) {
+  const ok = (releases || [])
+    .filter((r) => (r.rejections ?? []).every((x) => UPGRADE_ONLY.test(typeof x === 'string' ? x : x.reason ?? '')))
+    .filter((r) => !NOT_THE_MOVIE.test(r.title ?? '') && r.size > 0 && (!size || r.size < size * 0.75))
+    .sort((a, b) => (a.releaseWeight ?? 0) - (b.releaseWeight ?? 0))
+  return ok.find((r) => r.size >= (runtime || 100) * MIN_BYTES_PER_MIN) ?? ok[0] ?? null
+}
+
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-async function arr(svc, method, path, body, timeout = 30000) {
+// A 404 counts as done (deleting something already gone) unless `strict`.
+async function arr(svc, method, path, body, timeout = 30000, strict = false) {
   const res = await fetch(`${trim(svc.url)}${path}`, {
     method, headers: arrH(svc.apiKey), body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout),
   })
-  if (!res.ok && res.status !== 404) {
+  if (!res.ok && (strict || res.status !== 404)) {
     const text = await res.text().catch(() => '')
     throw new Error(`${method} ${path.split('?')[0]} → ${res.status} ${text.slice(0, 120)}`)
   }
@@ -248,9 +311,11 @@ async function ensureKeepTag(svc) {
  *   delete   movie/series: remove + files + import exclusion, clear Overseerr
  *            season: delete that season's files and unmonitor the season
  *   keep     tag the movie/series "keep" so Reclaim never suggests it again
- *   downgrade (movie): switch to `profileId`, delete the big file, search 1080p
+ *   downgrade (movie): switch to 1080p Compact and find a smaller copy; only once
+ *            Radarr has accepted that download is the big file deleted. With no
+ *            smaller copy the movie keeps its file and its old profile.
  */
-export async function performAction({ action, unit, kind, arrId, seasonNumber, mediaId, profileId }, svc, overseerr) {
+export async function performAction({ action, unit, kind, arrId, seasonNumber, mediaId }, svc, overseerr) {
   const path = kind === 'movie' ? 'movie' : 'series'
 
   if (action === 'keep') {
@@ -279,12 +344,24 @@ export async function performAction({ action, unit, kind, arrId, seasonNumber, m
 
   if (action === 'downgrade') {
     if (kind !== 'movie') throw new Error('Downgrade is for movies')
-    if (!profileId) throw new Error('Pick a quality profile to downgrade to')
     const movie = await arr(svc, 'GET', `/api/v3/movie/${arrId}`)
-    await arr(svc, 'PUT', `/api/v3/movie/${arrId}`, { ...movie, qualityProfileId: profileId, monitored: true })
-    if (movie.movieFile?.id) await arr(svc, 'DELETE', `/api/v3/moviefile/${movie.movieFile.id}`)
-    await arr(svc, 'POST', '/api/v3/command', { name: 'MoviesSearch', movieIds: [arrId] })
-    return { done: 'Switched to the new profile, old file deleted, searching for a smaller copy' }
+    if (!movie) throw new Error('Radarr no longer has this movie')
+    const compactId = await ensureCompactProfile(svc, movie.qualityProfileId)
+    // Radarr judges releases against the movie's profile, so switch before looking.
+    await arr(svc, 'PUT', `/api/v3/movie/${arrId}`, { ...movie, qualityProfileId: compactId, monitored: true })
+    let pick
+    try {
+      const releases = await arr(svc, 'GET', `/api/v3/release?movieId=${arrId}`, undefined, RELEASE_TIMEOUT_MS)
+      pick = pickSmaller(releases, movie.movieFile?.size, movie.runtime)
+      if (!pick) throw new Error('No smaller 1080p copy found, kept the current file')
+      // Strict: Radarr answers 404 when the release has dropped out of its cache.
+      await arr(svc, 'POST', '/api/v3/release', { guid: pick.guid, indexerId: pick.indexerId }, 60000, true)
+    } catch (err) {
+      await arr(svc, 'PUT', `/api/v3/movie/${arrId}`, movie)
+      throw err
+    }
+    if (movie.movieFile?.id) await arr(svc, 'DELETE', `/api/v3/moviefile/${movie.movieFile.id}`, undefined, 120000)
+    return { done: `Downloading ${pick.title} (${(pick.size / GB).toFixed(1)} GB), old file deleted` }
   }
 
   throw new Error(`Unknown action: ${action}`)

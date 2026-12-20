@@ -71,7 +71,6 @@ interface ReclaimResponse {
   settings: { neverPlayedDays: number; staleMonths: number }
   totals: { scanned: number; bytesOnDisk: number; kept: number; keptBytes: number }
   lensTotals: Record<Lens, { count: number; bytes: number; shown: number }>
-  downgradeProfiles: Record<string, { id: number; name: string }[]>
   candidates: Candidate[]
 }
 
@@ -116,7 +115,7 @@ const LENS_META: Record<Lens, { label: string; blurb: string; needs: LensNeed }>
   downgrade: {
     label: 'Downgrade',
     blurb:
-      'Big 4K / remux movies that are rarely watched. Keep them at 1080p instead: switch the profile, delete the big file, and search. The size shown is the estimated saving.',
+      'Big 4K / remux movies that are rarely watched. Swap them for a 1080p copy under 10 GB; a movie with no smaller copy available keeps its file. The size shown is the estimated saving.',
     needs: 'watch',
   },
   reencode: {
@@ -208,9 +207,10 @@ function ConfirmDelete({
             </p>
           ) : (
             <p className="text-sm text-gray-400">
-              Each movie is switched to the chosen profile,{' '}
-              <span className="text-red-400">its current file is deleted</span>, and Radarr searches for a smaller
-              copy. Until that downloads, the movie is unavailable.
+              MediaOps looks for a 1080p copy of each movie under 10 GB (no remuxes). Once Radarr has started
+              downloading it, <span className="text-red-400">the current file is deleted</span>, so the movie is
+              unavailable until the download finishes. Movies with no smaller copy keep their file. Allow up to a
+              few minutes per movie.
             </p>
           )}
           <p className="text-sm text-gray-300">
@@ -333,7 +333,6 @@ export default function Reclaim() {
   const [confirming, setConfirming] = useState<'delete' | 'downgrade' | null>(null)
   const [reencoding, setReencoding] = useState(false)
   const [goalTb, setGoalTb] = useState('1')
-  const [profileId, setProfileId] = useState<number | null>(null)
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null)
   const [result, setResult] = useState<string | null>(null)
   const [neverPlayedDays, setNeverPlayedDays] = useState(90)
@@ -379,10 +378,6 @@ export default function Reclaim() {
   const selectedBytes = selected.reduce((sum, c) => sum + freed(c, lens), 0)
   const hasSeasons = selected.some((c) => c.unit === 'season')
   const allDowngradable = selected.length > 0 && selected.every((c) => c.downgrade)
-
-  // Downgrade targets come from the primary Radarr's profiles; 1080p first.
-  const profiles = data?.downgradeProfiles?.radarr ?? Object.values(data?.downgradeProfiles ?? {})[0] ?? []
-  const chosenProfile = profileId ?? profiles[0]?.id ?? null
 
   // "Free up X TB": take the best-ranked recommendations until the goal is met.
   const selectForGoal = () => {
@@ -441,8 +436,9 @@ export default function Reclaim() {
       try {
         await fn(c)
         ok += 1
-      } catch {
-        failed.push(c.title)
+      } catch (err) {
+        const why = (err as { response?: { data?: { error?: string } } }).response?.data?.error
+        failed.push(why ? `${c.title}: ${why}` : c.title)
       }
       setBusy((b) => (b ? { ...b, done: b.done + 1 } : b))
     }
@@ -472,9 +468,7 @@ export default function Reclaim() {
 
   const downgradeSelected = async () => {
     setConfirming(null)
-    await runBulk(`Downgrading, freeing about ${formatBytes(selectedBytes)}`, (c) =>
-      act('downgrade', c, { profileId: chosenProfile })
-    )
+    await runBulk(`Downgrading, freeing about ${formatBytes(selectedBytes)}`, (c) => act('downgrade', c))
   }
 
   // Keep tags the whole title, so a season's "keep" protects its show.
@@ -702,26 +696,14 @@ export default function Reclaim() {
                 Unmonitor
               </button>
             )}
-            {lens === 'downgrade' && allDowngradable && profiles.length > 0 && (
-              <>
-                <select
-                  value={chosenProfile ?? ''}
-                  onChange={(e) => setProfileId(Number(e.target.value))}
-                  className="input text-xs py-1 pr-7"
-                  aria-label="Downgrade to profile"
-                >
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-                <button
-                  onClick={() => setConfirming('downgrade')}
-                  disabled={!!busy}
-                  className="text-xs px-3 py-1.5 rounded bg-amber-700 hover:bg-amber-600 text-white transition-colors disabled:opacity-60"
-                >
-                  Downgrade
-                </button>
-              </>
+            {lens === 'downgrade' && allDowngradable && (
+              <button
+                onClick={() => setConfirming('downgrade')}
+                disabled={!!busy}
+                className="text-xs px-3 py-1.5 rounded bg-amber-700 hover:bg-amber-600 text-white transition-colors disabled:opacity-60"
+              >
+                Downgrade
+              </button>
             )}
             {encodeStatus?.configured && (
               <button

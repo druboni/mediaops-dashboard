@@ -607,7 +607,7 @@ export default async function mediaRoutes(fastify) {
 
     const { tautulli, plex, overseerr } = config.services
 
-    const [arrResults, guidResult, tautulliResult, historyResult, requestsResult, keepResults, profileResults] = await Promise.all([
+    const [arrResults, guidResult, tautulliResult, historyResult, requestsResult, keepResults] = await Promise.all([
       Promise.allSettled(
         targets.map((t) =>
           safeFetch(
@@ -626,10 +626,6 @@ export default async function mediaRoutes(fastify) {
       // Who asked for each title, to tell "requested and abandoned" from "requested last week".
       overseerr?.enabled ? overseerrRequests(overseerr).catch(() => null) : Promise.resolve(null),
       Promise.all(targets.map((t) => keepTagId(t.svc).catch(() => null))),
-      // Quality profiles a movie can be downgraded to.
-      Promise.all(targets.map((t) => (t.kind === 'movie'
-        ? safeFetch(`${trim(t.svc.url)}/api/v3/qualityprofile`, { headers: arrH(t.svc.apiKey) }).then((r) => (r.ok ? r.data : []))
-        : Promise.resolve([])))),
     ])
 
     const guidIndex = guidResult
@@ -842,14 +838,6 @@ export default async function mediaRoutes(fastify) {
       }
     }
 
-    // Profiles each movie instance could downgrade to, 1080p-looking ones first.
-    const downgradeProfiles = {}
-    targets.forEach((t, i) => {
-      if (t.kind !== 'movie') return
-      const profiles = (profileResults[i] || []).map((p) => ({ id: p.id, name: p.name }))
-      downgradeProfiles[t.proxyBase] = profiles.sort((a, b) => Number(/1080/.test(b.name)) - Number(/1080/.test(a.name)))
-    })
-
     return {
       generatedAt: new Date().toISOString(),
       sources: {
@@ -874,7 +862,6 @@ export default async function mediaRoutes(fastify) {
         keptBytes,
       },
       lensTotals,
-      downgradeProfiles,
       candidates: candidates.map(({ addedMs, lastPlayedMs, requestedAtMs, raw, showHist, targetIndex, reasonSeason, ...rest }) => rest),
     }
   })
@@ -893,7 +880,7 @@ export default async function mediaRoutes(fastify) {
       const result = await performAction({
         action: b.action, unit: b.unit, kind: target.kind, arrId,
         seasonNumber: b.seasonNumber != null ? Number(b.seasonNumber) : undefined,
-        mediaId: b.mediaId ?? null, profileId: b.profileId != null ? Number(b.profileId) : undefined,
+        mediaId: b.mediaId ?? null,
       }, target.svc, config.services.overseerr?.enabled ? config.services.overseerr : null)
       return { ok: true, ...result }
     } catch (err) {

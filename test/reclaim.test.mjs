@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, performAction } from '../server/reclaimSmart.js'
+import { regret, scoreFor, explain, seasonCandidates, downgradeCandidate, pickSmaller, performAction } from '../server/reclaimSmart.js'
 import { mockFetch } from './helpers.mjs'
 
 const DAY = 86_400_000
@@ -131,25 +131,77 @@ test('keep: adds the keep tag once, creating it if needed', async (t) => {
   assert.ok(!m.calls.some((c) => c.method === 'DELETE'), 'keep must never delete')
 })
 
-test('downgrade: new profile first, then the old file, then a search', async (t) => {
-  const m = mockFetch([
-    ['GET', /^\/api\/v3\/movie\/5$/, { id: 5, qualityProfileId: 5, movieFile: { id: 40 } }],
-    ['PUT', /movie\/5/, {}],
-    ['DELETE', /moviefile\/40/, null],
-    ['POST', /command/, {}],
-  ])
-  t.after(m.restore)
-  await performAction({ action: 'downgrade', kind: 'movie', arrId: 5, profileId: 4 }, svc, null)
-  assert.deepEqual(m.calls.map((c) => `${c.method} ${c.path}`), ['GET /api/v3/movie/5', 'PUT /api/v3/movie/5', 'DELETE /api/v3/moviefile/40', 'POST /api/v3/command'])
-  assert.equal(m.calls[1].body.qualityProfileId, 4)
-  assert.deepEqual(m.calls[3].body, { name: 'MoviesSearch', movieIds: [5] })
+const COMPACT = { id: 11, name: '1080p Compact' }
+const MOVIE = { id: 5, qualityProfileId: 5, monitored: false, runtime: 100, movieFile: { id: 40, size: 20 * GB } }
+const small = { guid: 'g1', indexerId: 3, title: 'Film.1080p.BluRay', size: 6 * GB, releaseWeight: 2, rejections: ['Existing file meets cutoff: Remux-1080p'] }
+const steps = (m) => m.calls.map((c) => `${c.method} ${c.path}`)
+
+test('pickSmaller: skips remuxes, extras, near-equal sizes and real rejections', () => {
+  const r = (o) => ({ ...small, ...o })
+  const size = 20 * GB
+  assert.equal(pickSmaller([r({ rejections: ['Remux-1080p is not wanted in profile'] })], size, 100), null)
+  assert.equal(pickSmaller([r({ title: 'Film.Extras.1080p' })], size, 100), null)
+  assert.equal(pickSmaller([r({ size: 18 * GB })], size, 100), null)
+  assert.equal(pickSmaller([], size, 100), null)
+  // Radarr's order decides, but a tiny encode loses to a decent one.
+  assert.equal(pickSmaller([r({ guid: 'b', releaseWeight: 9 }), r({ guid: 'a' })], size, 100).guid, 'a')
+  assert.equal(pickSmaller([r({ guid: 'tiny', size: GB, releaseWeight: 1 }), r({ guid: 'ok' })], size, 100).guid, 'ok')
+  assert.equal(pickSmaller([r({ guid: 'tiny', size: GB })], size, 100).guid, 'tiny')
 })
 
-test('downgrade refuses series and a missing profile before touching anything', async (t) => {
+test('downgrade: the old file goes only after the smaller copy is grabbed', async (t) => {
+  const m = mockFetch([
+    ['GET', /movie\/5$/, MOVIE], ['GET', /qualityprofile$/, [COMPACT]], ['PUT', /movie\/5$/, {}],
+    ['GET', /release\?movieId=5/, [small]], ['POST', /release$/, {}], ['DELETE', /moviefile\/40/, null],
+  ])
+  t.after(m.restore)
+  const r = await performAction({ action: 'downgrade', kind: 'movie', arrId: 5 }, svc, null)
+  assert.deepEqual(steps(m), [
+    'GET /api/v3/movie/5', 'GET /api/v3/qualityprofile', 'PUT /api/v3/movie/5', 'GET /api/v3/release?movieId=5',
+    'POST /api/v3/release', 'DELETE /api/v3/moviefile/40',
+  ])
+  assert.equal(m.calls[2].body.qualityProfileId, 11)
+  assert.deepEqual(m.calls[4].body, { guid: 'g1', indexerId: 3 })
+  assert.match(r.done, /6\.0 GB/)
+})
+
+test('downgrade: no smaller copy, or a refused grab, keeps the file and restores the profile', async (t) => {
+  for (const [releases, grab, error] of [[[], {}, /No smaller/], [[small], { __status: 500 }, /500/], [[small], { __status: 404 }, /404/]]) {
+    const m = mockFetch([
+      ['GET', /movie\/5$/, MOVIE], ['GET', /qualityprofile$/, [COMPACT]], ['PUT', /movie\/5$/, {}],
+      ['GET', /release\?/, releases], ['POST', /release$/, grab],
+    ])
+    t.after(m.restore)
+    await assert.rejects(performAction({ action: 'downgrade', kind: 'movie', arrId: 5 }, svc, null), error)
+    assert.ok(!m.calls.some((c) => c.method === 'DELETE'))
+    assert.deepEqual(m.calls.at(-1).body, MOVIE)
+    m.restore()
+  }
+})
+
+test('downgrade creates the Compact profile once: no remux or 4K, size limit scored out', async (t) => {
+  const q = (name, allowed) => ({ quality: { name }, items: [], allowed })
+  const base = { id: 9, name: 'HD-1080p (foreign original)', formatItems: [{ format: 1, score: -10000 }], items: [q('Bluray-1080p', true), q('Remux-1080p', true), { name: 'WEB 1080p', allowed: true, items: [q('WEBDL-1080p', true)] }] }
+  const m = mockFetch([
+    ['GET', /movie\/5$/, { ...MOVIE, qualityProfileId: 9 }], ['GET', /qualityprofile$/, [base, COMPACT]],
+    ['GET', /customformat$/, []], ['GET', /customformat\/schema$/, [{ implementation: 'SizeSpecification', fields: [{ name: 'min' }, { name: 'max' }] }]],
+    ['POST', /customformat$/, { id: 4 }], ['POST', /qualityprofile$/, { id: 12 }],
+    ['PUT', /movie\/5$/, {}], ['GET', /release\?/, [small]], ['POST', /release$/, {}], ['DELETE', /moviefile/, null],
+  ])
+  t.after(m.restore)
+  await performAction({ action: 'downgrade', kind: 'movie', arrId: 5 }, svc, null)
+  const made = m.calls.find((c) => c.method === 'POST' && /qualityprofile$/.test(c.path)).body
+  assert.equal(made.id, undefined)
+  assert.equal(made.name, '1080p Compact (foreign original)')
+  assert.deepEqual(made.items.map((i) => i.allowed), [true, false, true])
+  assert.deepEqual(made.formatItems.at(-1), { format: 4, name: 'Over 10 GB', score: -10000 })
+  assert.equal(m.calls.find((c) => c.method === 'PUT').body.qualityProfileId, 12)
+})
+
+test('downgrade refuses series before touching anything', async (t) => {
   const m = mockFetch([])
   t.after(m.restore)
-  await assert.rejects(performAction({ action: 'downgrade', kind: 'tv', arrId: 5, profileId: 4 }, svc, null), /for movies/)
-  await assert.rejects(performAction({ action: 'downgrade', kind: 'movie', arrId: 5 }, svc, null), /quality profile/)
+  await assert.rejects(performAction({ action: 'downgrade', kind: 'tv', arrId: 5 }, svc, null), /for movies/)
   await assert.rejects(performAction({ action: 'nuke', kind: 'movie', arrId: 5 }, svc, null), /Unknown action/)
   assert.equal(m.calls.length, 0)
 })
