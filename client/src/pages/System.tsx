@@ -21,6 +21,15 @@ interface NetInfo {
   txTotal: number
 }
 
+interface DiskIoInfo {
+  disk: string
+  mounts: string[]   // labels of the filesystems on this disk, e.g. ['plexmedia1']
+  read: number       // bytes/s
+  write: number
+  readOps: number
+  writeOps: number
+}
+
 interface CpuInfo {
   percent: number
   cores: number
@@ -65,6 +74,7 @@ interface ServerStats {
   mem: MemInfo | null
   disks: DiskInfo[]
   network: NetInfo[]
+  diskActivity?: DiskIoInfo[]
   gpu: GpuInfo | null
   processList: ProcessInfo[]
   hasSpeedtest: boolean
@@ -337,6 +347,9 @@ function ServerCard({ server }: { server: ServerStats }) {
         </div>
       )}
 
+      {/* Disk activity */}
+      {!!server.diskActivity?.length && <DiskActivity disks={server.diskActivity} />}
+
       {/* Network */}
       {server.network.length > 0 && (
         <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
@@ -357,6 +370,53 @@ function ServerCard({ server }: { server: ServerStats }) {
 
       {/* Speed Test */}
       {server.hasSpeedtest && <SpeedtestCard serverId={server.id} />}
+    </div>
+  )
+}
+
+// Anything under this counts as idle (background journal writes and the like).
+const DISK_IDLE_BPS = 64 * 1024
+
+function DiskActivity({ disks }: { disks: DiskIoInfo[] }) {
+  const totalRead = disks.reduce((s, d) => s + d.read, 0)
+  const totalWrite = disks.reduce((s, d) => s + d.write, 0)
+  return (
+    <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
+      <div className="flex items-baseline justify-between gap-3 mb-3">
+        <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Disk Activity</h3>
+        {disks.length > 1 && (
+          <div className="flex gap-4 text-[11px] tabular-nums text-gray-600">
+            <span>R {formatSpeed(totalRead)}</span>
+            <span>W {formatSpeed(totalWrite)}</span>
+          </div>
+        )}
+      </div>
+      <div className="space-y-2">
+        {disks.map((d) => {
+          const busy = d.read + d.write >= DISK_IDLE_BPS
+          return (
+            <div key={d.disk} className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${busy ? 'bg-amber-400' : 'bg-gray-700'}`}
+                  title={busy ? 'Active' : 'Idle'}
+                />
+                <span className={`text-xs truncate ${busy ? 'text-gray-300' : 'text-gray-500'}`}>
+                  {d.mounts.length ? d.mounts.join(', ') : d.disk}
+                  {d.mounts.length > 0 && <span className="text-gray-700 font-mono"> ({d.disk})</span>}
+                </span>
+              </div>
+              <div
+                className="flex gap-4 text-xs tabular-nums shrink-0"
+                title={`${d.readOps} reads/s · ${d.writeOps} writes/s`}
+              >
+                <span className={d.read >= DISK_IDLE_BPS ? 'text-green-400' : 'text-gray-600'}>R {formatSpeed(d.read)}</span>
+                <span className={d.write >= DISK_IDLE_BPS ? 'text-orange-400' : 'text-gray-600'}>W {formatSpeed(d.write)}</span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -686,7 +746,7 @@ export default function System() {
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-white mb-1">System Stats</h1>
-          <p className="text-sm text-gray-500">CPU, RAM, storage, and network for whatever servers you've configured</p>
+          <p className="text-sm text-gray-500">CPU, RAM, storage, disk activity, and network for whatever servers you've configured</p>
         </div>
         {dataUpdatedAt > 0 && (
           <span className="text-xs text-gray-600">Updated {timeAgo(dataUpdatedAt)}</span>

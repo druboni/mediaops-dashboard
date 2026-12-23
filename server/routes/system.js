@@ -61,15 +61,17 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
     safeFetch(`${base}/fs`),
     safeFetch(`${base}/network`),
     safeFetch(`${base}/gpu`),
+    safeFetch(`${base}/diskio`),
   ]
   if (includeProcesses) fetches.push(safeFetch(`${base}/processlist`, 10_000))
 
-  const [cpu, mem, fs, net, glancesGpu, procs] = await Promise.allSettled(fetches)
+  const [cpu, mem, fs, net, glancesGpu, dio, procs] = await Promise.allSettled(fetches)
 
   const cpuVal   = cpu.status   === 'fulfilled' && cpu.value.ok   ? cpu.value.data   : null
   const memVal   = mem.status   === 'fulfilled' && mem.value.ok   ? mem.value.data   : null
   const fsVal    = fs.status    === 'fulfilled' && fs.value.ok    ? fs.value.data    : []
   const netVal   = net.status   === 'fulfilled' && net.value.ok   ? net.value.data   : []
+  const dioVal   = dio.status   === 'fulfilled' && dio.value.ok   ? dio.value.data   : []
   const glancesGpuVal = glancesGpu.status === 'fulfilled' && glancesGpu.value.ok ? mapGlancesGpu(glancesGpu.value.data) : null
   const procsVal = includeProcesses && procs && procs.status === 'fulfilled' && procs.value.ok
     ? procs.value.data : []
@@ -103,6 +105,8 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
       pool:    true,
     })
   }
+
+  const diskActivity = mapDiskIo(dioVal, fsVal)
 
   const SKIP_NET = ['lo', 'docker0', 'virbr0', 'br-']
   // Glances v4 renamed these fields (rx/tx/cumulative_* → bytes_*_rate_per_sec/
@@ -141,9 +145,53 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
     mem:     memVal ? { percent: Math.round(memVal.percent), used: memVal.used, total: memVal.total, free: memVal.free } : null,
     disks,
     network,
+    diskActivity,
     processList,
     glancesGpu: glancesGpuVal,
   }
+}
+
+// Whole physical disks only: partitions, loop devices, zram and dm-* are left
+// out (a partition's traffic is already counted in its disk).
+const WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+|mmcblk\d+|md\d+)$/
+
+// "sdd1" → "sdd", "nvme0n1p2" → "nvme0n1", "sdb" → "sdb"
+function parentDisk(dev) {
+  const name = String(dev || '').replace(/^\/dev\//, '')
+  if (WHOLE_DISK.test(name)) return name
+  const m = name.match(/^(nvme\d+n\d+|mmcblk\d+)p\d+$/) || name.match(/^((?:sd|vd|xvd|hd)[a-z]+)\d+$/)
+  return m ? m[1] : null
+}
+
+// Glances /diskio → per-disk read/write rates. v4 gives *_rate_per_sec; v3
+// gives bytes since its previous request plus time_since_update. Either way
+// the rate is averaged over the gap since anyone last asked Glances.
+function mapDiskIo(dioVal, fsVal) {
+  if (!Array.isArray(dioVal)) return []
+  const mounts = {}
+  for (const f of Array.isArray(fsVal) ? fsVal : []) {
+    const disk = parentDisk(f.device_name)
+    if (!disk) continue
+    const label = f.mnt_point === '/' ? 'OS' : (f.mnt_point.split(/[/\\]/).filter(Boolean).pop() || f.mnt_point)
+    ;(mounts[disk] ??= []).push(label)
+  }
+  const rate = (d, k) => {
+    if (d[`${k}_rate_per_sec`] != null) return d[`${k}_rate_per_sec`]
+    const t = d.time_since_update
+    return t > 0 ? (d[k] ?? 0) / t : 0
+  }
+  return dioVal
+    .filter(d => WHOLE_DISK.test(d.disk_name))
+    .map(d => ({
+      disk:    d.disk_name,
+      mounts:  mounts[d.disk_name] ?? [],
+      read:    Math.round(rate(d, 'read_bytes')),
+      write:   Math.round(rate(d, 'write_bytes')),
+      readOps:  Math.round(rate(d, 'read_count')),
+      writeOps: Math.round(rate(d, 'write_count')),
+    }))
+    // Disks that hold a mounted filesystem first, then by name.
+    .sort((a, b) => (b.mounts.length > 0) - (a.mounts.length > 0) || a.disk.localeCompare(b.disk, undefined, { numeric: true }))
 }
 
 // target is null for this machine's own Docker socket, or a monitored server
@@ -403,7 +451,7 @@ export default async function systemRoutes(fastify) {
           ])
           const stats = glances.status === 'fulfilled' && glances.value
             ? glances.value
-            : { cpu: null, mem: null, disks: [], network: [], processList: [], glancesGpu: null }
+            : { cpu: null, mem: null, disks: [], network: [], diskActivity: [], processList: [], glancesGpu: null }
           // Prefer the custom GPU sidecar (richer stats: VRAM in MB, power
           // draw) when configured; otherwise fall back to whatever Glances'
           // own native GPU plugin reported, if anything.
