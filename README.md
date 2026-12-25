@@ -329,6 +329,18 @@ docker compose up -d
 
 > Always use `docker compose build --no-cache` and recreate the container (stop + rm + up). Using `docker compose restart` will not pick up image changes.
 
+### Automatic deploys
+
+`scripts/deploy/` has two cron scripts that deploy every commit on `master` once its GitHub checks pass. They work pull style: they read the public repo and the GitHub API, so nothing has to reach into your network.
+
+- **`autodeploy-mediaops.sh`** runs on the Docker host. It builds the exact commit and swaps the container, then waits for `/api/ping`. If the new container isn't healthy, it rolls back to the previous image. Each commit is tried only once. Results go to `deploy.log` and `config/deploy-status.json`, and MediaOps copies them to its Logs page. Run it with `--force` to deploy straight away. If you keep `JWT_SECRET` in `/opt/mediaops/.env`, the script passes it to compose, because cron doesn't load your shell profile.
+- **`autoupdate-sidecar.sh`** runs on the encode server. When `encode-sidecar.py` changes, it installs the new version and restarts the service, waiting until no job is mid-flight first. If the new version doesn't start, it restores the old one.
+
+```cron
+*/2 * * * * /opt/mediaops/autodeploy/autodeploy-mediaops.sh       # Docker host
+*/5 * * * * /opt/encode-sidecar/autoupdate.sh                       # encode server
+```
+
 ---
 
 ## Docker Compose — Production Example

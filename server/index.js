@@ -33,6 +33,7 @@ import { startBadFileSweep } from './badFiles.js'
 import { startPlexAddedAtSweep } from './plexAddedAt.js'
 import { startEncodeSweep } from './encode.js'
 import { startDriveWatch } from './driveWatch.js'
+import { startDeployStatusWatch } from './deployStatus.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -99,6 +100,7 @@ await fastify.listen({ port: PORT, host: HOST })
 console.log(`MediaOps server running on http://${HOST}:${PORT}`)
 
 startAutoBackup()
+startDeployStatusWatch()
 startDeadTorrentSweep()
 startBadFileSweep()
 startPlexAddedAtSweep()
