@@ -30,6 +30,8 @@ Environment:
     ENCODE_AUTO_RESUME_AFTER  seconds Plex must be off the GPU before auto-pause lets go (default 60)
 
 On plexgpu (.21) it runs as encode-sidecar.service (scripts/encode-sidecar.service).
+It updates itself: scripts/deploy/autoupdate-sidecar.sh (cron) installs each new
+version from master once its GitHub checks pass and no job is mid-flight.
 Then in MediaOps: Settings -> Monitored Servers -> that server -> Encode.
 
 API:

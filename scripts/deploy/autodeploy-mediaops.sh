@@ -64,7 +64,7 @@ if [ $FORCE = 0 ]; then
 
   # Every check run on the commit must be finished and green; none yet = CI hasn't started.
   checks=$(curl -fsS -m 20 -H "Accept: application/vnd.github+json" \
-    "https://api.github.com/repos/$REPO/commits/$sha/check-runs" 2>/dev/null) || exit 0
+    "https://api.github.com/repos/$REPO/commits/$sha/check-runs" 2>/dev/null) || { echo "$(date '+%F %T') $short github-api-unreachable" > "$STATE_DIR/last-check"; exit 0; }
   verdict=$(python3 -c '
 import json, sys
 runs = json.load(sys.stdin).get("check_runs", [])
@@ -72,6 +72,7 @@ if not runs or any(r["status"] != "completed" for r in runs): print("pending")
 elif all(r["conclusion"] in ("success", "skipped", "neutral") for r in runs): print("green")
 else: print("red " + ",".join(r["name"] for r in runs if r["conclusion"] not in ("success", "skipped", "neutral")))
 ' <<<"$checks")
+echo "$(date '+%F %T') $short $verdict" > "$STATE_DIR/last-check"
   case "$verdict" in
     pending) exit 0 ;;
     red*)
