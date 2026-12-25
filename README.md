@@ -302,7 +302,7 @@ http://192.168.1.100:8989/    ✗  (trailing slash — will be stripped automati
 
 | Variable | Default | Description |
 |---|---|---|
-| `JWT_SECRET` | `change-me-in-production` | Signs login session tokens and derives the key used to encrypt API keys at rest. Set this to a long random string. |
+| `JWT_SECRET` | none in production | Signs login session tokens and derives the key used to encrypt API keys at rest. Set this to a long random string, e.g. `openssl rand -hex 32`. In production MediaOps refuses to start if it's missing, one of the example defaults, or shorter than 16 characters. |
 | `PORT` | `8080` | Internal port the server listens on (change the Docker port mapping, not this). |
 | `NODE_TLS_REJECT_UNAUTHORIZED` | unset | Set to `0` to allow connections to services with self-signed certificates. |
 | `CONFIG_PATH` | `/app/config/config.json` | Path inside the container where config is stored. Only change if using a custom volume mount. |
@@ -458,7 +458,7 @@ mediaops-dashboard/
 ## Security Notes
 
 - **There is no login credential** — see **Authentication** above. Don't expose this to the internet without a reverse proxy providing its own auth layer.
-- **Set a strong `JWT_SECRET`** — it signs session tokens and derives the key used to encrypt API keys at rest. Losing/rotating it means previously-encrypted API keys can no longer be decrypted (they'll show as blank; just re-enter them).
+- **Set a strong `JWT_SECRET`** — it signs session tokens and derives the key used to encrypt API keys at rest. MediaOps won't start in production with a default or short one. Changing it logs everyone out. To keep your saved API keys when you change it, stop MediaOps and run `scripts/rekey-config.mjs` (instructions at the top of the file) before starting it with the new secret; otherwise the keys show as blank and need re-entering.
 - Service API keys are **encrypted at rest** in `config.json` (AES-256-GCM). Config backups are also encrypted; only the app itself, holding `JWT_SECRET`, can decrypt them.
 - Mounting the Docker socket (optional, for the System page's container tools) gives this container control over every other container on the host — only enable it if you're comfortable with that tradeoff.
 - The dashboard is designed for **trusted local network use**. If exposing it beyond that, put it behind a reverse proxy with HTTPS and its own authentication.

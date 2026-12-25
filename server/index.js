@@ -34,6 +34,7 @@ import { startPlexAddedAtSweep } from './plexAddedAt.js'
 import { startEncodeSweep } from './encode.js'
 import { startDriveWatch } from './driveWatch.js'
 import { startDeployStatusWatch } from './deployStatus.js'
+import { JWT_SECRET } from './secret.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, '..')
@@ -48,7 +49,7 @@ await fastify.register(cors, { origin: true })
 fastify.get('/api/ping', async () => ({ ok: true }))
 
 await fastify.register(jwt, {
-  secret: process.env.JWT_SECRET || 'dev-secret-change-in-production',
+  secret: JWT_SECRET,
 })
 
 await fastify.register(authRoutes, { prefix: '/api/auth' })

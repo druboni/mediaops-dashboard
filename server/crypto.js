@@ -1,10 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
+import { JWT_SECRET } from './secret.js'
 
 // Key is derived from JWT_SECRET so no extra required env var — if you rotate
-// JWT_SECRET, previously-encrypted values fail closed to '' rather than throwing
-// (see decryptValue), so services just show as needing their key re-entered.
-const SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production'
-const KEY = scryptSync(SECRET, 'mediaops-config-v1', 32)
+// JWT_SECRET without running scripts/rekey-config.mjs, previously-encrypted values
+// fail closed to '' rather than throwing (see decryptValue), so services just show
+// as needing their key re-entered.
+const KEY = scryptSync(JWT_SECRET, 'mediaops-config-v1', 32)
 const PREFIX = 'enc:v1:'
 
 export function encryptValue(plain) {
