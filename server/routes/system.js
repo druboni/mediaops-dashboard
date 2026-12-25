@@ -1,4 +1,5 @@
 import http from 'http'
+import { glancesApiVersion, glancesList } from '../glances.js'
 import { requireAuth } from '../middleware/auth.js'
 import { getConfig } from './config.js'
 import { addLog } from '../logBuffer.js'
@@ -21,24 +22,12 @@ async function safeFetch(url, timeout = 5000) {
 // GPU-relevant process name fragments — these get a highlighted badge in the UI
 const GPU_PROCESS_NAMES = ['plex transcode', 'ffmpeg', 'transcode', 'nvenc', 'cuda', 'plex media server']
 
-// Glances rewrote its REST API from /api/3 to /api/4 (different base path,
-// renamed network fields) in recent versions, and older installs may still
-// only serve /api/3 — detect which one a given host actually speaks rather
-// than assuming, so both old and current Glances installs work.
-async function detectGlancesApiVersion(host, port) {
-  try {
-    const res = await fetch(`http://${host}:${port}/api/4/cpu`, { signal: AbortSignal.timeout(3000) })
-    if (res.ok) return '4'
-  } catch { /* fall through to v3 */ }
-  return '3'
-}
-
 // Maps Glances' own native GPU plugin (available on any OS Glances runs on,
 // via nvidia-ml/gpustat — no extra setup) into the same shape the custom
 // getGpu() sidecar endpoint returns. Used as a fallback when a monitored
 // server doesn't have its own GPU stats port configured.
 function mapGlancesGpu(data) {
-  const g = Array.isArray(data) ? data[0] : null
+  const g = glancesList(data)[0]
   if (!g) return null
   return {
     name: g.name ?? 'GPU',
@@ -53,7 +42,7 @@ function mapGlancesGpu(data) {
 }
 
 async function getGlances(host, port = 61208, includeProcesses = false) {
-  const apiVersion = await detectGlancesApiVersion(host, port)
+  const apiVersion = await glancesApiVersion(host, port)
   const base = `http://${host}:${port}/api/${apiVersion}`
   const fetches = [
     safeFetch(`${base}/cpu`),
@@ -69,12 +58,12 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
 
   const cpuVal   = cpu.status   === 'fulfilled' && cpu.value.ok   ? cpu.value.data   : null
   const memVal   = mem.status   === 'fulfilled' && mem.value.ok   ? mem.value.data   : null
-  const fsVal    = fs.status    === 'fulfilled' && fs.value.ok    ? fs.value.data    : []
-  const netVal   = net.status   === 'fulfilled' && net.value.ok   ? net.value.data   : []
-  const dioVal   = dio.status   === 'fulfilled' && dio.value.ok   ? dio.value.data   : []
+  const fsVal    = fs.status    === 'fulfilled' && fs.value.ok    ? glancesList(fs.value.data)  : []
+  const netVal   = net.status   === 'fulfilled' && net.value.ok   ? glancesList(net.value.data) : []
+  const dioVal   = dio.status   === 'fulfilled' && dio.value.ok   ? glancesList(dio.value.data) : []
   const glancesGpuVal = glancesGpu.status === 'fulfilled' && glancesGpu.value.ok ? mapGlancesGpu(glancesGpu.value.data) : null
   const procsVal = includeProcesses && procs && procs.status === 'fulfilled' && procs.value.ok
-    ? procs.value.data : []
+    ? glancesList(procs.value.data) : []
 
   const SKIP_FS = ['tmpfs', 'devtmpfs', 'overlay', 'squashfs', 'nsfs']
   const disks = Array.isArray(fsVal)
@@ -106,19 +95,19 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
     })
   }
 
-  const diskActivity = mapDiskIo(dioVal, fsVal)
+  const diskActivity = mapDiskIo(dioVal, fsVal, apiVersion)
 
   const SKIP_NET = ['lo', 'docker0', 'virbr0', 'br-']
   // Glances v4 renamed these fields (rx/tx/cumulative_* → bytes_*_rate_per_sec/
-  // bytes_*_gauge) — support both so older and current Glances installs work.
+  // bytes_*_gauge), and v5 again (bytes_* is the rate, bytes_*_cumul the total).
   const network = Array.isArray(netVal)
     ? netVal
         .map(n => ({
           iface:   n.interface_name,
           rx:      n.rx ?? n.bytes_recv_rate_per_sec ?? n.bytes_recv ?? 0,
           tx:      n.tx ?? n.bytes_sent_rate_per_sec ?? n.bytes_sent ?? 0,
-          rxTotal: n.cumulative_rx ?? n.bytes_recv_gauge ?? 0,
-          txTotal: n.cumulative_tx ?? n.bytes_sent_gauge ?? 0,
+          rxTotal: n.cumulative_rx ?? n.bytes_recv_gauge ?? n.bytes_recv_cumul ?? 0,
+          txTotal: n.cumulative_tx ?? n.bytes_sent_gauge ?? n.bytes_sent_cumul ?? 0,
         }))
         .filter(n => !SKIP_NET.some(s => n.iface.startsWith(s))
           && (n.rx > 0 || n.tx > 0 || /^(en|wl|eth|Ethernet|Wi-Fi)/.test(n.iface)))
@@ -135,7 +124,7 @@ async function getGlances(host, port = 61208, includeProcesses = false) {
           pid:        p.pid,
           name:       p.name ?? 'unknown',
           cpu:        Math.round((p.cpu_percent ?? 0) * 10) / 10,
-          memMb:      Math.round((p.memory_info?.[0] ?? 0) / 1_048_576),
+          memMb:      Math.round((p.memory_info?.rss ?? p.memory_info?.[0] ?? 0) / 1_048_576),  // v5: object, v3/v4: [rss, vms, ...]
           gpuRelated: GPU_PROCESS_NAMES.some((n) => (p.name ?? '').toLowerCase().includes(n)),
         }))
     : []
@@ -163,10 +152,10 @@ function parentDisk(dev) {
   return m ? m[1] : null
 }
 
-// Glances /diskio → per-disk read/write rates. v4 gives *_rate_per_sec; v3
-// gives bytes since its previous request plus time_since_update. Either way
-// the rate is averaged over the gap since anyone last asked Glances.
-function mapDiskIo(dioVal, fsVal) {
+// Glances /diskio → per-disk read/write rates. v5's read_bytes etc. are
+// already per second; v4 gives *_rate_per_sec; v3 gives bytes since its
+// previous request plus time_since_update.
+export function mapDiskIo(dioVal, fsVal, apiVersion = '4') {
   if (!Array.isArray(dioVal)) return []
   const mounts = {}
   for (const f of Array.isArray(fsVal) ? fsVal : []) {
@@ -176,6 +165,7 @@ function mapDiskIo(dioVal, fsVal) {
     ;(mounts[disk] ??= []).push(label)
   }
   const rate = (d, k) => {
+    if (apiVersion === '5') return d[k] ?? 0
     if (d[`${k}_rate_per_sec`] != null) return d[`${k}_rate_per_sec`]
     const t = d.time_since_update
     return t > 0 ? (d[k] ?? 0) / t : 0

@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { glancesApiVersion, glancesList } from './glances.js'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 import { getConfig } from './routes/config.js'
@@ -53,11 +54,12 @@ const ago = (ms) => {
 // The server's data drives right now, or null when Glances didn't answer (a
 // server that's down says nothing about its drives).
 async function currentDrives(host, port) {
-  for (const v of ['4', '3']) {
+  const preferred = await glancesApiVersion(host, port)
+  for (const v of [preferred, ...['4', '5', '3'].filter((x) => x !== preferred)]) {
     try {
       const res = await fetch(`http://${host}:${port}/api/${v}/fs`, { signal: AbortSignal.timeout(8000) })
       if (!res.ok) continue
-      const fs = await res.json()
+      const fs = glancesList(await res.json())
       if (!Array.isArray(fs) || fs.length === 0) return null
       return fs
         .filter((f) => f.size >= MIN_SIZE && !SKIP_FS.includes(f.fs_type) && !SKIP_FS.includes(f.device_name) && !SKIP_MOUNT.test(f.mnt_point))
