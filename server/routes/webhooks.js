@@ -1,5 +1,6 @@
 import { getConfig } from './config.js'
 import { addLog } from '../logBuffer.js'
+import { queueTrackCleanup } from '../trackCleanup.js'
 
 const COLOR = 0xe5a00d
 
@@ -240,11 +241,14 @@ export default async function webhookRoutes(fastify) {
     const notif = config.notifications
 
     if (request.params.secret !== notif.webhookSecret) return reply.status(404).send()
+    const body = request.body || {}
+    // Language clean-up runs for every import, upgrades included (server/trackCleanup.js).
+    queueTrackCleanup(body)
+
     const anyChannelEnabled = notif.discordWebhookUrl || notif.ntfyEnabled || notif.pushoverEnabled || notif.telegramEnabled
     if (!notif.mediaAddedEnabled || !anyChannelEnabled) return reply.status(200).send()
-
-    const body = request.body || {}
-    if (body.eventType !== 'Download') return reply.status(200).send()
+    // Upgrades reach this hook for the clean-up; they were never announced, so still aren't.
+    if (body.eventType !== 'Download' || body.isUpgrade) return reply.status(200).send()
 
     if (body.movie) {
       notifyAll(fastify, notif, discordPayloadForRadarr(body), plainTextForRadarr(body))

@@ -292,3 +292,100 @@ class AutoPause(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def trk(tid, kind, lang, default=False, forced=False, ietf=None):
+    props = {"language": lang, "default_track": default, "forced_track": forced}
+    if ietf:
+        props["language_ietf"] = ietf
+    return {"id": tid, "type": kind, "properties": props}
+
+
+class PlanTracks(unittest.TestCase):
+    def ids(self, plan, flag):
+        i = plan["args"].index(flag)
+        return plan["args"][i + 1]
+
+    def defaults(self, plan):
+        out = {}
+        for i, a in enumerate(plan["args"]):
+            if a == "--default-track-flag":
+                tid, on = plan["args"][i + 1].split(":")
+                out[int(tid)] = on == "1"
+        return out
+
+    def test_english_show_drops_other_languages_and_defaults_english(self):
+        # The Harry Potter E01 layout: Portuguese audio first and default, a forced Portuguese sub.
+        tracks = [trk(0, "video", "und"), trk(1, "audio", "por", default=True), trk(2, "audio", "eng"),
+                  trk(3, "subtitles", "por"), trk(4, "subtitles", "por", default=True, forced=True), trk(5, "subtitles", "eng")]
+        plan, why = sc.plan_tracks(tracks, ["eng", "en"], ["eng", "en"])
+        self.assertIsNone(why)
+        self.assertTrue(plan["changed"])
+        self.assertEqual(self.ids(plan, "--audio-tracks"), "2")
+        self.assertEqual(self.ids(plan, "--subtitle-tracks"), "5")
+        self.assertEqual(self.defaults(plan), {2: True, 5: False})
+        self.assertEqual(plan["removed"], {"audio": ["por"], "subs": ["por", "por"]})
+        self.assertEqual(plan["defaultAudio"], "eng")
+
+    def test_anime_keeps_original_audio_and_turns_on_english_subs(self):
+        tracks = [trk(0, "video", "und"), trk(1, "audio", "jpn", default=True), trk(2, "audio", "fre"),
+                  trk(3, "subtitles", "fre", default=True), trk(4, "subtitles", "eng", forced=True), trk(5, "subtitles", "eng")]
+        plan, _ = sc.plan_tracks(tracks, ["eng", "en", "jpn", "ja"], ["eng", "en"])
+        self.assertEqual(self.ids(plan, "--audio-tracks"), "1")
+        self.assertEqual(self.ids(plan, "--subtitle-tracks"), "4,5")
+        # The full English track goes on, not the forced one.
+        self.assertEqual(self.defaults(plan), {1: True, 4: False, 5: True})
+
+    def test_english_dub_of_anime_becomes_default_and_original_stays(self):
+        tracks = [trk(1, "audio", "jpn", default=True), trk(2, "audio", "eng"), trk(3, "subtitles", "eng", forced=True)]
+        plan, _ = sc.plan_tracks(tracks, ["eng", "jpn"], ["eng"])
+        self.assertEqual(self.ids(plan, "--audio-tracks"), "1,2")
+        self.assertEqual(self.defaults(plan), {1: False, 2: True, 3: True})
+
+    def test_untagged_tracks_always_stay(self):
+        tracks = [trk(1, "audio", "und", default=True), trk(2, "audio", "ger"), trk(3, "subtitles", "")]
+        plan, _ = sc.plan_tracks(tracks, ["eng"], ["eng"])
+        self.assertEqual(self.ids(plan, "--audio-tracks"), "1")
+        self.assertEqual(self.ids(plan, "--subtitle-tracks"), "3")
+
+    def test_wrong_language_file_is_left_alone(self):
+        # A German-only dub of an English show: removing the audio would leave nothing.
+        plan, why = sc.plan_tracks([trk(1, "audio", "ger", default=True), trk(2, "subtitles", "eng")], ["eng"], ["eng"])
+        self.assertIsNone(plan)
+        self.assertIn("no audio", why)
+
+    def test_clean_file_needs_no_change(self):
+        tracks = [trk(0, "video", "und"), trk(1, "audio", "eng", default=True), trk(2, "subtitles", "eng")]
+        plan, _ = sc.plan_tracks(tracks, ["eng"], ["eng"])
+        self.assertFalse(plan["changed"])
+
+    def test_only_foreign_subs_are_all_dropped(self):
+        tracks = [trk(1, "audio", "eng", default=True), trk(2, "subtitles", "spa"), trk(3, "subtitles", "fre")]
+        plan, _ = sc.plan_tracks(tracks, ["eng"], ["eng"])
+        self.assertIn("--no-subtitles", plan["args"])
+        self.assertNotIn("--subtitle-tracks", plan["args"])
+
+    def test_ietf_tag_counts(self):
+        # mkvmerge can report language "und" with a real IETF tag.
+        tracks = [trk(1, "audio", "und", ietf="en-US", default=True), trk(2, "audio", "spa", ietf="es")]
+        plan, _ = sc.plan_tracks(tracks, ["eng", "en"], ["eng", "en"])
+        self.assertEqual(self.ids(plan, "--audio-tracks"), "1")
+
+
+class CleanTracks(Base):
+    def test_non_mkv_is_skipped(self):
+        p = write(os.path.join(ROOT, "movie.mp4"), 1000)
+        self.assertEqual(sc.clean_tracks(p, ["eng"], ["eng"])["status"], "skipped")
+
+    def test_file_held_by_an_encode_job_is_busy(self):
+        p = os.path.realpath(write(os.path.join(ROOT, "busy.mkv"), 1000))
+        sc.jobs["x"] = {"id": "x", "path": p, "status": "encoding"}
+        try:
+            with self.assertRaises(sc.Busy):
+                sc.clean_tracks(p, ["eng"], ["eng"])
+        finally:
+            sc.jobs.pop("x", None)
+
+    def test_outside_roots_is_refused(self):
+        with self.assertRaises(sc.JobError):
+            sc.clean_tracks("/etc/passwd.mkv", ["eng"], ["eng"])

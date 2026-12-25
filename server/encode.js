@@ -107,7 +107,7 @@ export async function filesFor(item, target, server) {
 
 // ── After a job: rescan ─────────────────────────────────────────────────────
 
-async function arrRescan(config, meta) {
+export async function arrRescan(config, meta) {
   const target = reclaimTargets(config).find((t) => t.proxyBase === meta.proxyBase)
   if (!target) return
   const body = target.kind === 'movie'
@@ -121,7 +121,7 @@ async function arrRescan(config, meta) {
 
 // Plex runs on the encode server and sees the same paths the sidecar does, so
 // the folder of the replaced file is exactly what a partial scan wants.
-async function plexScan(config, filePath) {
+export async function plexScan(config, filePath) {
   const plex = config.services.plex
   if (!plex?.enabled) return
   const base = trim(plex.url)

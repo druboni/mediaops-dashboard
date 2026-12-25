@@ -302,6 +302,15 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
   const autoHolding = !!auto?.active
   const frozen = paused === 'now' || autoHolding
   const setAuto = (enabled: boolean) => api.post('/encode/autopause', { enabled }).finally(refresh)
+  // Language clean-up of new imports (server/trackCleanup.js).
+  const { data: tracks } = useQuery<{ enabled: boolean; recent: { label: string; status: string; removed?: string[]; reason?: string }[] }>({
+    queryKey: ['track-cleanup'],
+    queryFn: async () => (await api.get('/encode/track-cleanup')).data,
+    refetchInterval: 60_000,
+  })
+  const setTracks = (enabled: boolean) =>
+    api.post('/encode/track-cleanup', { enabled }).finally(() => queryClient.invalidateQueries({ queryKey: ['track-cleanup'] }))
+  const lastClean = tracks?.recent.find((r) => r.status === 'done')
   const canPause = 'paused' in status && (active.length > 0 || queued.length > 0 || paused != null)
 
   if (!status.reachable) {
@@ -325,6 +334,18 @@ export function EncodeJobs({ status }: { status: EncodeStatus }) {
           {status.workFree != null && <span className="text-gray-600"> · {formatBytes(status.workFree)} free on NVMe</span>}
         </p>
         <div className="flex items-center gap-3">
+          {tracks && (
+            <label
+              className="flex items-center gap-1.5 text-xs text-gray-500"
+              title={
+                'After Sonarr/Radarr import a file: keep English and the original-language audio, English subtitles; English audio becomes the default. A remux, nothing re-encoded.' +
+                (lastClean ? `\nLast: ${lastClean.label} (removed ${lastClean.removed?.join(', ')})` : '')
+              }
+            >
+              <input type="checkbox" checked={tracks.enabled} onChange={(e) => setTracks(e.target.checked)} />
+              Clean up languages on import
+            </label>
+          )}
           {auto && (
             <label className="flex items-center gap-1.5 text-xs text-gray-500" title="Freeze encoding while Plex is transcoding on the GPU; streams that don't use the GPU don't pause it">
               <input type="checkbox" checked={auto.enabled} onChange={(e) => setAuto(e.target.checked)} />

@@ -38,7 +38,7 @@ const RELEASE_TIMEOUT_MS = 180_000
 const UPGRADE_ONLY = /existing file|upgrade|cutoff|already meets/i
 
 // *arr language name -> the codes media files use for it.
-const CODES = {
+export const CODES = {
   English: ['eng', 'en'], Japanese: ['jpn', 'ja'], Korean: ['kor', 'ko'], Chinese: ['chi', 'zho', 'zh', 'cmn', 'yue'],
   French: ['fre', 'fra', 'fr'], German: ['ger', 'deu', 'de'], Spanish: ['spa', 'es'], Italian: ['ita', 'it'],
   Portuguese: ['por', 'pt'], 'Portuguese (Brazil)': ['por', 'pt'], Russian: ['rus', 'ru'], Danish: ['dan', 'da'],

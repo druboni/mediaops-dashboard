@@ -48,6 +48,13 @@ API:
                                GPU (a "Plex Transcoder" in nvidia-smi), and carry on
                                AUTO_RESUME_AFTER seconds after the last one ends.
                                Streams that don't touch the GPU don't pause it. On by default.
+    POST /tracks               {path, audio: [codes], subs: [codes]}: language clean-up of
+                               one .mkv, run straight away (not queued). Keeps audio in the
+                               given languages and subtitles in the given ones (untagged
+                               tracks always stay), makes English audio the default (or,
+                               with no English audio, turns on English subtitles), remuxes
+                               with mkvmerge (nothing re-encoded) and swaps the file in
+                               after checking it. -> {status: done|skipped, ...}
     DELETE /jobs/{id}          forget a finished job
 """
 
@@ -106,6 +113,10 @@ class Cancelled(Exception):
 
 
 class JobError(Exception):
+    pass
+
+
+class Busy(JobError):
     pass
 
 
@@ -538,6 +549,126 @@ def public(job):
     return dict(job)
 
 
+# ── Language clean-up ─────────────────────────────────────────────────────
+# MediaOps calls POST /tracks after Sonarr/Radarr import a file: keep English and
+# the title's original language, drop the rest. A remux, so it takes as long as
+# copying the file once. One at a time; never on a file an encode job holds.
+
+UNTAGGED = {"", "und", "mul", "zxx", "qaa", "unknown"}
+ENGLISH = {"eng", "en"}
+tracks_lock = threading.Lock()
+
+
+def track_lang(t):
+    p = t.get("properties", {})
+    return (p.get("language") or "").lower(), (p.get("language_ietf") or "").lower().split("-")[0]
+
+
+def plan_tracks(tracks, audio_keep, subs_keep):
+    """What to keep from mkvmerge -J's track list -> dict, or (None, reason) to leave the file alone."""
+    audio_keep = {c.lower() for c in audio_keep} | ENGLISH
+    subs_keep = {c.lower() for c in subs_keep} | ENGLISH
+    def kept(t, keep):
+        codes = [c for c in track_lang(t) if c]
+        return not codes or any(c in UNTAGGED or c in keep for c in codes)
+
+    is_eng = lambda t: any(c in ENGLISH for c in track_lang(t))
+    audio = [t for t in tracks if t.get("type") == "audio"]
+    subs = [t for t in tracks if t.get("type") == "subtitles"]
+    if not audio:
+        return None, "no audio tracks"
+    keep_a = [t for t in audio if kept(t, audio_keep)]
+    keep_s = [t for t in subs if kept(t, subs_keep)]
+    if not keep_a:
+        return None, "no audio in a language to keep"
+
+    flags = {}
+    main = next((t for t in keep_a if is_eng(t)), keep_a[0])
+    for t in keep_a:
+        flags[t["id"]] = t is main
+    forced = lambda t: bool(t.get("properties", {}).get("forced_track"))
+    if is_eng(main):
+        # English audio: subtitles stay off, apart from forced English ones (signs, foreign lines).
+        for t in keep_s:
+            flags[t["id"]] = forced(t) and is_eng(t)
+    else:
+        # No English audio (Japanese-only anime): turn English subtitles on.
+        on = next((t for t in keep_s if is_eng(t) and not forced(t)), None) or next((t for t in keep_s if is_eng(t)), None)
+        for t in keep_s:
+            flags[t["id"]] = t is on
+
+    current = {t["id"]: bool(t.get("properties", {}).get("default_track")) for t in keep_a + keep_s}
+    changed = len(keep_a) < len(audio) or len(keep_s) < len(subs) or current != flags
+    args = ["--audio-tracks", ",".join(str(t["id"]) for t in keep_a)]
+    args += ["--subtitle-tracks", ",".join(str(t["id"]) for t in keep_s)] if keep_s else (["--no-subtitles"] if subs else [])
+    for tid, on in flags.items():
+        args += ["--default-track-flag", f"{tid}:{1 if on else 0}"]
+    label = lambda t: track_lang(t)[0] or track_lang(t)[1] or "und"
+    return {
+        "args": args, "changed": changed, "audio": len(keep_a), "subs": len(keep_s),
+        "removed": {"audio": [label(t) for t in audio if t not in keep_a], "subs": [label(t) for t in subs if t not in keep_s]},
+        "defaultAudio": label(main),
+    }, None
+
+
+def dv_profile(info):
+    v = info["video"][0] if info["video"] else {}
+    for d in v.get("side_data_list") or []:
+        if "dv_profile" in d:
+            return d["dv_profile"]
+    return None
+
+
+def clean_tracks(path, audio_keep, subs_keep):
+    real = allowed_path(path)
+    if os.path.splitext(real)[1].lower() != ".mkv":
+        return {"status": "skipped", "reason": "not an MKV"}
+    with lock:
+        if any(j["path"] == real and j["status"] not in FINISHED for j in jobs.values()):
+            raise Busy("a re-encode job has this file")
+    if not shutil.which("mkvmerge"):
+        raise JobError("mkvmerge isn't installed (apt install mkvtoolnix)")
+    with tracks_lock:
+        st = os.stat(real)
+        out = subprocess.run(["mkvmerge", "-J", real], capture_output=True, text=True, timeout=120)
+        if out.returncode != 0:
+            raise JobError(f"mkvmerge -J failed: {out.stdout.strip()[-300:]}")
+        plan, why = plan_tracks(json.loads(out.stdout).get("tracks", []), audio_keep, subs_keep)
+        if plan is None:
+            return {"status": "skipped", "reason": why}
+        if not plan["changed"]:
+            return {"status": "skipped", "reason": "nothing to change"}
+        tmp = os.path.join(os.path.dirname(real), f".{os.path.basename(real)}.mediaops-tracks.tmp")
+        try:
+            nice = ["nice", "-n", "10"] + (["ionice", "-c2", "-n7"] if shutil.which("ionice") else [])
+            res = subprocess.run(nice + ["mkvmerge", "-q", "-o", tmp] + plan["args"] + [real],
+                                 capture_output=True, text=True, timeout=3 * 3600)
+            if res.returncode not in (0, 1):   # 1 = warnings only
+                raise JobError(f"mkvmerge failed: {(res.stdout + res.stderr).strip()[-300:]}")
+            src, new = probe(real), probe(tmp)
+            if abs(new["duration"] - src["duration"]) > 1.0:
+                raise JobError(f"Remux runs {new['duration']:.0f}s, original {src['duration']:.0f}s")
+            if len(new["video"]) != len(src["video"]) or dv_profile(new) != dv_profile(src):
+                raise JobError("Remux lost a video stream or its Dolby Vision")
+            if len(new["audio"]) != plan["audio"] or len(new["subs"]) != plan["subs"]:
+                raise JobError("Remux has the wrong number of tracks")
+            now_st = os.stat(real)
+            if now_st.st_size != st.st_size or now_st.st_mtime != st.st_mtime:
+                raise JobError("The file changed on disk during the remux; left it alone")
+            os.chmod(tmp, st.st_mode & 0o777)
+            try:
+                os.chown(tmp, st.st_uid, st.st_gid)
+            except PermissionError:
+                pass
+            new_size = os.path.getsize(tmp)
+            os.replace(tmp, real)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return {"status": "done", "origSize": st.st_size, "newSize": new_size, "removed": plan["removed"],
+            "defaultAudio": plan["defaultAudio"]}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -592,6 +723,10 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     set_pause(mode)
                     return self.send(200, {"paused": pause["mode"], "pausedSince": pause["since"], "autoPause": public_auto()})
+            if path == "/tracks":
+                b = self.body()
+                codes = lambda v: [c for c in v if isinstance(c, str) and re.fullmatch(r"[a-z]{2,3}", c)] if isinstance(v, list) else []
+                return self.send(200, clean_tracks(b.get("path"), codes(b.get("audio")), codes(b.get("subs"))))
             if path == "/autopause":
                 enabled = self.body().get("enabled")
                 if not isinstance(enabled, bool):
@@ -604,8 +739,12 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/jobs/([0-9a-f-]{36})/(cancel|ack)", path)
             if m:
                 return self.act(m.group(1), m.group(2))
+        except Busy as e:
+            return self.send(409, {"error": str(e)})
         except JobError as e:
             return self.send(400, {"error": str(e)})
+        except subprocess.TimeoutExpired:
+            return self.send(500, {"error": "timed out"})
         except (ValueError, json.JSONDecodeError):
             return self.send(400, {"error": "bad request"})
         self.send(404, {"error": "not found"})
