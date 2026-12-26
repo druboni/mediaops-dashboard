@@ -72,3 +72,28 @@ test('filesFor: an arr error is reported, not swallowed', async (t) => {
   t.after(m.restore)
   await assert.rejects(filesFor({ arrId: 7 }, target('movie'), server), /Radarr HTTP 503/)
 })
+
+test('long sidecar calls outlive fetch\'s 5-minute header limit (uses node:http)', async () => {
+  const { createServer } = await import('http')
+  const { sidecar } = await import('../server/encode.js')
+  const srv = createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => setTimeout(() => {
+      res.writeHead(req.headers.authorization === 'Bearer t' ? 200 : 401, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ status: 'done', got: JSON.parse(body) }))
+    }, 50))
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const server = { host: '127.0.0.1', encodePort: srv.address().port, encodeToken: 't' }
+  const realFetch = globalThis.fetch
+  globalThis.fetch = () => { throw new Error('fetch should not be used for long calls') }
+  try {
+    const r = await sidecar(server, '/tracks', { method: 'POST', body: { path: '/x' }, timeout: 60 * 60_000 })
+    assert.deepEqual(r, { status: 'done', got: { path: '/x' } })
+    await assert.rejects(sidecar({ ...server, encodeToken: 'bad' }, '/tracks', { method: 'POST', body: {}, timeout: 60 * 60_000 }), /HTTP 401/)
+  } finally {
+    globalThis.fetch = realFetch
+    srv.close()
+  }
+})

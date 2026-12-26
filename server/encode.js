@@ -1,3 +1,4 @@
+import http from 'http'
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
@@ -27,16 +28,42 @@ export function encoderServer(config) {
   return (config.monitoredServers ?? []).find((s) => s.encodePort && s.encodeToken) ?? null
 }
 
-export async function sidecar(server, path, { method = 'GET', body, timeout = 10000 } = {}) {
-  const res = await fetch(`http://${server.host}:${server.encodePort}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${server.encodeToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(timeout),
+// Node's fetch (undici) drops a request whose response headers take over 5
+// minutes, whatever AbortSignal says, and /tracks only answers once the remux
+// is done (a large file can take longer than that). Long calls go through
+// node:http, which has no such limit and honours our own timeout.
+const FETCH_HEADERS_LIMIT_MS = 4 * 60_000
+
+function httpRequest(url, { method, headers, body, timeout }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => { text += chunk })
+      res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text }))
+      res.on('error', reject)
+    })
+    const timer = setTimeout(() => req.destroy(new Error(`Encoder didn't answer within ${Math.round(timeout / 60_000)} min`)), timeout)
+    req.on('close', () => clearTimeout(timer))
+    req.on('error', reject)
+    if (body) req.write(body)
+    req.end()
   })
-  const text = await res.text()
+}
+
+export async function sidecar(server, path, { method = 'GET', body, timeout = 10000 } = {}) {
+  const url = `http://${server.host}:${server.encodePort}${path}`
+  const headers = { Authorization: `Bearer ${server.encodeToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }
+  const payload = body ? JSON.stringify(body) : undefined
+  let res
+  if (timeout > FETCH_HEADERS_LIMIT_MS) {
+    res = await httpRequest(url, { method, headers, body: payload, timeout })
+  } else {
+    const r = await fetch(url, { method, headers, body: payload, signal: AbortSignal.timeout(timeout) })
+    res = { ok: r.ok, status: r.status, text: await r.text() }
+  }
   let data = null
-  try { data = text ? JSON.parse(text) : null } catch { /* not JSON */ }
+  try { data = res.text ? JSON.parse(res.text) : null } catch { /* not JSON */ }
   if (!res.ok) throw new Error(data?.error || `Encoder HTTP ${res.status}`)
   return data
 }
