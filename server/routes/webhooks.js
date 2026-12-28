@@ -1,6 +1,6 @@
 import { getConfig } from './config.js'
 import { addLog } from '../logBuffer.js'
-import { queueTrackCleanup } from '../trackCleanup.js'
+import { queueImport } from '../trackCleanup.js'
 
 const COLOR = 0xe5a00d
 
@@ -242,8 +242,9 @@ export default async function webhookRoutes(fastify) {
 
     if (request.params.secret !== notif.webhookSecret) return reply.status(404).send()
     const body = request.body || {}
-    // Language clean-up runs for every import, upgrades included (server/trackCleanup.js).
-    queueTrackCleanup(body)
+    // The file check and language clean-up run for every import, upgrades included
+    // (server/fileCheck.js, server/trackCleanup.js).
+    queueImport(body)
 
     const anyChannelEnabled = notif.discordWebhookUrl || notif.ntfyEnabled || notif.pushoverEnabled || notif.telegramEnabled
     if (!notif.mediaAddedEnabled || !anyChannelEnabled) return reply.status(200).send()

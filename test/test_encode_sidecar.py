@@ -290,6 +290,89 @@ class AutoPause(Base):
             subprocess.run = real
 
 
+def mkv(path, body, declared=None):
+    """A minimal Matroska file: EBML header, then a Segment declaring `declared` bytes."""
+    n = len(body) if declared is None else declared
+    with open(path, "wb") as f:
+        f.write(b"\x1aE\xdf\xa3\x84abcd" + b"\x18\x53\x80\x67\x01" + n.to_bytes(7, "big") + body)
+    return path
+
+
+def box(kind, size, body=b""):
+    return size.to_bytes(4, "big") + kind + body
+
+
+class CheckFile(Base):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, sc, "probe", REAL_PROBE)
+        self.addCleanup(setattr, sc, "sample_frames", sc.sample_frames)
+        sc.probe = lambda p: info(duration=1000.0)
+        sc.sample_frames = lambda *a: None
+        self.path = mkv(os.path.join(ROOT, "check.mkv"), b"x" * 5000)
+
+    def test_a_good_file(self):
+        self.assertEqual(sc.check_file(self.path), {"status": "ok", "problems": [], "duration": 1000.0})
+
+    def test_a_cut_off_mkv(self):
+        mkv(self.path, b"x" * 5000, declared=20000)
+        r = sc.check_file(self.path)
+        self.assertEqual(r["status"], "bad")
+        self.assertIn("cut off: only 25%", r["problems"][0])
+
+    def test_mkv_without_a_declared_size(self):
+        mkv(self.path, b"x" * 5000, declared=(1 << 56) - 1)
+        self.assertIsNone(sc.declared_size(self.path))
+
+    def test_mp4_sizes(self):
+        p = os.path.join(ROOT, "check.mp4")
+        def size(data):
+            with open(p, "wb") as f:
+                f.write(data)
+            return sc.declared_size(p)
+        start = box(b"ftyp", 16, b"isomiso2")
+        self.assertEqual(size(start + box(b"mdat", 1008, b"x" * 1000)), 1024)
+        self.assertEqual(size(start + box(b"mdat", 9008, b"x" * 1000)), 9024)
+        self.assertEqual(size(start + box(b"mdat", 0, b"x" * 1000)), 1024)
+        self.assertIsNone(size(start + b"\0" * 100))
+
+    def test_missing_picture_at_one_point_is_suspect_at_two_is_bad(self):
+        sc.sample_frames = lambda p, i, at: "no picture" if at > 900 else None
+        self.assertEqual(sc.check_file(self.path)["status"], "suspect")
+        sc.sample_frames = lambda p, i, at: "no picture" if at > 700 else None
+        r = sc.check_file(self.path)
+        self.assertEqual((r["status"], r["problems"]), ("bad", ["no picture at 0:13:20, 0:16:00"]))
+
+    def test_no_picture_track_no_sound_and_unreadable(self):
+        sc.probe = lambda p: {**info(), "video": []}
+        self.assertEqual(sc.check_file(self.path)["status"], "bad")
+        sc.probe = lambda p: info(audio=0)
+        self.assertEqual(sc.check_file(self.path)["problems"], ["it has no sound"])
+        def broken(p):
+            raise sc.JobError("nope")
+        sc.probe = broken
+        self.assertEqual(sc.check_file(self.path)["status"], "bad")
+
+    def test_slow_disk_or_missing_decoder_is_never_called_broken(self):
+        def slow(*a):
+            raise sc.subprocess.TimeoutExpired("ffmpeg", 1)
+        sc.sample_frames = slow
+        self.assertEqual(sc.check_file(self.path)["status"], "unsure")
+        sc.sample_frames = lambda *a: "Decoder (codec av1) not found for input stream #0:0"
+        self.assertEqual(sc.check_file(self.path)["status"], "unsure")
+
+    def test_length_comes_from_the_picture_not_a_broken_audio_track(self):
+        v = {**info(duration=26025.0)}
+        v["video"] = [{"index": 0, "duration": "7781.5"}]
+        self.assertEqual(sc.video_seconds(v), 7781.5)
+        v["video"] = [{"index": 0, "tags": {"DURATION": "02:09:41.500000000"}}]
+        self.assertEqual(sc.video_seconds(v), 7781.5)
+
+    def test_outside_roots_is_refused(self):
+        with self.assertRaises(sc.JobError):
+            sc.check_file("/etc/passwd.mkv")
+
+
 if __name__ == "__main__":
     unittest.main()
 

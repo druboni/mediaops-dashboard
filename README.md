@@ -94,6 +94,7 @@ Joins Radarr/Sonarr file sizes against Tautulli play history, then groups everyt
 - Episodes grouped by series
 - Trigger an individual search, a full series search, or a movie search with one click
 - **Wrong Language** — seasons and movies whose files have no audio track in English or the title's original language (a German-only dub of an English show; an English dub of an anime is fine), from the audio tracks Sonarr/Radarr already read. Replace deletes them and searches again, but only after checking that a release the profile accepts exists; Ignore hides a show or movie for good. Replacements are logged to `config/language-replaced.jsonl`, and once the new files reach Plex their "date added" is set back to the air/release date so they don't flood Recently Added (`server/plexAddedAt.js`)
+- **File check on import** — every movie or episode Sonarr/Radarr import is checked by the encode sidecar: not cut off, has picture and sound, plays at several points, and runs at least half its listed length. A bad file sends an alert to your notification channels; nothing is deleted or replaced. On/off and the list of checked files are in Settings → Downloads, kept in `config/file-checks.jsonl` (`server/fileCheck.js`). Needs the encode sidecar and the Sonarr/Radarr import webhook
 
 ### History
 - Unified activity feed from Radarr, Sonarr, and Lidarr

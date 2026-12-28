@@ -6,6 +6,7 @@ import { addLog } from './logBuffer.js'
 import { reclaimTargets } from './routes/media.js'
 import { CODES } from './routes/language.js'
 import { encoderServer, sidecar, mapPath, arrRescan, plexScan } from './encode.js'
+import { fileCheckEnabled, checkImport } from './fileCheck.js'
 
 // Language clean-up on import. Sonarr/Radarr already post every import to
 // /api/webhooks/media/:secret; each imported file is queued here and sent to the
@@ -15,7 +16,9 @@ import { encoderServer, sidecar, mapPath, arrRescan, plexScan } from './encode.j
 // change the *arr and Plex rescan the file.
 //
 // A title whose original language isn't in CODES is left alone rather than risk
-// stripping the only audio it has. On/off lives in track-cleanup.json next to
+// stripping the only audio it has. The file check (server/fileCheck.js) runs first
+// on the same queue, and a file it finds broken isn't cleaned: a remux would write
+// a fresh header and hide the damage. On/off lives in track-cleanup.json next to
 // config.json (on by default), so saving Settings can't reset it.
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -79,8 +82,9 @@ function remember(entry) {
   if (recent.length > KEEP_RECENT) recent.shift()
 }
 
-export function queueTrackCleanup(body) {
-  if (!trackCleanupEnabled()) return
+/** Queue a webhook's imported files for the file check and the language clean-up. */
+export function queueImport(body) {
+  if (!trackCleanupEnabled() && !fileCheckEnabled()) return
   const files = importedFiles(body)
   if (!files.length) return
   setTimeout(() => {
@@ -102,11 +106,16 @@ async function findTitle(config, item) {
   return null
 }
 
-async function cleanOne(item) {
+async function handleOne(item) {
   const config = await getConfig()
   const server = encoderServer(config)
   if (!server) return
   const found = await findTitle(config, item)
+  if (fileCheckEnabled()) {
+    const verdict = await checkImport(item, server, found?.title.runtime)
+    if (verdict === 'bad') return
+  }
+  if (!trackCleanupEnabled()) return
   if (!found) throw new Error('not found in Sonarr/Radarr')
   const audio = keepCodes(found.title.originalLanguage)
   if (!audio) {
@@ -139,7 +148,7 @@ async function drain() {
     while (queue.length) {
       const item = queue.shift()
       try {
-        await cleanOne(item)
+        await handleOne(item)
       } catch (err) {
         addLog('warn', `[tracks] ${item.label}: ${err.message}`, { service: 'system' })
         remember({ label: item.label, status: 'failed', reason: err.message })

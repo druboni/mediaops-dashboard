@@ -2,6 +2,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { getConfig } from './config.js'
 import { reclaimTargets } from './media.js'
 import { trackCleanupEnabled, setTrackCleanup, recentTrackCleanups } from '../trackCleanup.js'
+import { fileCheckEnabled, setFileCheck, fileCheckLog } from '../fileCheck.js'
 import { encoderServer, sidecar, filesFor, CQ_PRESETS, encodeSweep, startBatch, publicBatches, dismissBatch } from '../encode.js'
 
 // GPU re-encode (see server/encode.js and scripts/encode-sidecar.py).
@@ -14,6 +15,7 @@ import { encoderServer, sidecar, filesFor, CQ_PRESETS, encodeSweep, startBatch, 
 //   POST   /autopause        { enabled } → freeze while Plex transcodes on the GPU
 //   DELETE /jobs/:id         forget a finished job
 //   GET/POST /track-cleanup  { enabled } language clean-up of new imports (server/trackCleanup.js)
+//   GET/POST /file-check     { enabled } check that new imports are whole and playable (server/fileCheck.js)
 // `items` are Reclaim candidates: { proxyBase, arrId, unit, seasonNumber? }.
 
 const MAX_FILES = 500
@@ -111,6 +113,14 @@ export default async function encodeRoutes(fastify) {
   fastify.post('/track-cleanup', async (request) => {
     setTrackCleanup(request.body?.enabled !== false)
     return { enabled: trackCleanupEnabled(), recent: recentTrackCleanups() }
+  })
+
+  const fileCheckState = async () => ({ enabled: fileCheckEnabled(), configured: !!encoderServer(await getConfig()), log: fileCheckLog() })
+  fastify.get('/file-check', fileCheckState)
+
+  fastify.post('/file-check', async (request) => {
+    setFileCheck(request.body?.enabled !== false)
+    return fileCheckState()
   })
 
   fastify.post('/batches/:id/dismiss', async (request) => {

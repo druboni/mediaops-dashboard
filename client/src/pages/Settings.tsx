@@ -113,6 +113,72 @@ function BadFileLog() {
   )
 }
 
+interface FileCheckState {
+  enabled: boolean
+  configured: boolean
+  log: { time: number; label: string; status: 'ok' | 'suspect' | 'bad' | 'unsure'; problems: string[] }[]
+}
+
+const FILE_CHECK_LABEL = {
+  ok: ['Good', 'text-green-400'],
+  suspect: ['May be broken', 'text-amber-400'],
+  bad: ['Broken', 'text-red-400'],
+  unsure: ["Couldn't tell", 'text-gray-400'],
+} as const
+
+/** Checks that imported movies and episodes are whole and playable (server/fileCheck.js). Saves by itself. */
+function FileCheckCard() {
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const { data } = useQuery({
+    queryKey: ['file-check'],
+    queryFn: () => api.get<FileCheckState>('/encode/file-check').then((r) => r.data),
+  })
+  const toggle = (enabled: boolean) =>
+    api.post('/encode/file-check', { enabled }).finally(() => queryClient.invalidateQueries({ queryKey: ['file-check'] }))
+  return (
+    <div className="mt-3 bg-gray-900 border border-gray-800 rounded-lg p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <p className="text-sm text-white font-medium mb-0.5">Check new files</p>
+          <p className="text-xs text-gray-500 leading-relaxed">
+            After Sonarr or Radarr import a movie or episode, make sure it isn't cut off, has picture and sound, plays at
+            several points and is about the right length. A bad file sends an alert to your notification channels. Nothing is
+            deleted or replaced. Applies right away.
+          </p>
+          {data && !data.configured && (
+            <p className="text-xs text-yellow-400 mt-1">Needs a server with Encode set up under Monitored Servers.</p>
+          )}
+        </div>
+        <div className="shrink-0 mt-0.5">
+          <Toggle enabled={data?.enabled ?? true} onChange={toggle} />
+        </div>
+      </div>
+      <div className="mt-3 border-t border-gray-800 pt-3">
+        <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs text-gray-400 hover:text-white">
+          {open ? 'Hide' : 'Show'} checked files
+        </button>
+        {open && (
+          <div className="mt-2 max-h-80 overflow-y-auto space-y-2">
+            {data && !data.log.length && <p className="text-xs text-gray-500">Nothing checked yet.</p>}
+            {data?.log.map((e, i) => (
+              <div key={i} className="rounded bg-gray-950 border border-gray-800 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-white font-medium break-all">{e.label}</span>
+                  <span className="text-gray-500 shrink-0">{new Date(e.time).toLocaleString()}</span>
+                </div>
+                <p className={FILE_CHECK_LABEL[e.status][1]}>
+                  {FILE_CHECK_LABEL[e.status][0]}{e.problems.length > 0 && `: ${e.problems.join('; ')}`}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function Settings() {
   const { config, updateConfig } = useConfig()
   const { theme, setTheme } = useTheme()
@@ -514,6 +580,7 @@ export default function Settings() {
           </div>
           <BadFileLog />
         </div>
+        <FileCheckCard />
       </section>
 
       {/* Sharing */}

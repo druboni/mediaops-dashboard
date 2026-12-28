@@ -57,6 +57,10 @@ API:
                                with no English audio, turns on English subtitles), remuxes
                                with mkvmerge (nothing re-encoded) and swaps the file in
                                after checking it. -> {status: done|skipped, ...}
+    POST /check                {path}: is this video whole and playable? Read-only. Compares
+                               the size the container declares with the size on disk, then
+                               decodes a couple of frames at several points.
+                               -> {status: ok|suspect|bad|unsure, problems: [..], duration}
     DELETE /jobs/{id}          forget a finished job
 """
 
@@ -671,6 +675,138 @@ def clean_tracks(path, audio_keep, subs_keep):
             "defaultAudio": plan["defaultAudio"]}
 
 
+# ── File check ────────────────────────────────────────────────────────────
+# MediaOps calls POST /check after Sonarr/Radarr import a file, before the language
+# clean-up: a remux writes a fresh header, which would hide that a file was cut off.
+# Only reads. "unsure" means the check itself couldn't tell (slow disk, a codec this
+# ffmpeg lacks), which must never be reported as a broken file.
+
+CHECK_POINTS = (0.03, 0.2, 0.4, 0.6, 0.8, 0.96)
+CHECK_TIMEOUT = 60
+check_lock = threading.Lock()
+
+
+def _vint(b, i, keep_marker=False):
+    n, mask = 1, 0x80
+    while n <= 8 and not b[i] & mask:
+        n, mask = n + 1, mask >> 1
+    if n > 8:
+        raise ValueError("bad EBML number")
+    v = int.from_bytes(b[i:i + n], "big")
+    if not keep_marker:
+        v &= (1 << 7 * n) - 1
+        if v == (1 << 7 * n) - 1:
+            v = None   # "size unknown", as live recordings write
+    return v, i + n
+
+
+def declared_size(path):
+    """The file size an MKV/WebM or MP4/MOV says it should have, or None if it doesn't say."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        head = f.read(65536)
+        if head[:4] == b"\x1aE\xdf\xa3":
+            try:
+                n, i = _vint(head, 4)
+                i += n
+                while True:
+                    ident, i = _vint(head, i, keep_marker=True)
+                    n, i = _vint(head, i)
+                    if ident == 0x18538067:   # Segment: the rest of the file
+                        return None if n is None else i + n
+                    i += n
+            except (IndexError, TypeError, ValueError):
+                return None
+        if head[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip"):
+            pos = 0
+            while pos + 8 <= size:
+                f.seek(pos)
+                box = f.read(16)
+                n = int.from_bytes(box[:4], "big")
+                if n == 1 and len(box) == 16:
+                    n = int.from_bytes(box[8:16], "big")
+                if not box[4:8].isalnum():
+                    return None       # padding or junk, not a box
+                if n == 0:            # "to the end of the file"
+                    return size
+                if n < 8:
+                    return None
+                pos += n
+            return pos
+    return None
+
+
+def video_seconds(info):
+    """Length of the picture. A broken audio track can make the container claim far more."""
+    v = info["video"][0]
+    try:
+        return float(v["duration"])
+    except (KeyError, ValueError):
+        pass
+    for key, val in (v.get("tags") or {}).items():
+        m = re.fullmatch(r"(\d+):(\d+):(\d+(?:\.\d+)?)", str(val)) if key.upper().startswith("DURATION") else None
+        if m:
+            return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+    return info["duration"]
+
+
+def sample_frames(path, index, at):
+    """None if a frame decodes at `at` seconds, else why not. Raises TimeoutExpired."""
+    out = subprocess.run(
+        ["nice", "-n", "10", "ffmpeg", "-nostdin", "-v", "error", "-threads", "2", "-noaccurate_seek", "-ss", f"{at:.1f}",
+         "-i", path, "-map", f"0:{index}", "-frames:v", "2", "-f", "framemd5", "-"],
+        capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
+    if any(line and not line.startswith("#") for line in out.stdout.splitlines()):
+        return None
+    return out.stderr.strip()[-200:] or "no picture"
+
+
+def clock(t):
+    return f"{int(t) // 3600}:{int(t) % 3600 // 60:02d}:{int(t) % 60:02d}"
+
+
+def check_file(path):
+    real = allowed_path(path)
+    result = lambda status, problems, duration=None: {"status": status, "problems": problems, "duration": duration}
+    with check_lock:
+        size, declared = os.path.getsize(real), declared_size(real)
+        if declared and size < declared - 1024:
+            return result("bad", [f"cut off: only {100 * size / declared:.0f}% of the file is there"])
+        try:
+            info = probe(real)
+        except JobError:
+            return result("bad", ["it can't be opened as a video"])
+        except subprocess.TimeoutExpired:
+            return result("unsure", ["opening it took too long"])
+        if not info["video"]:
+            return result("bad", ["it has no picture"])
+        length = video_seconds(info)
+        if length <= 0:
+            return result("unsure", ["its length is unknown"])
+        failed, slow, why = [], 0, []
+        for p in CHECK_POINTS:
+            try:
+                err = sample_frames(real, info["video"][0]["index"], length * p)
+            except subprocess.TimeoutExpired:
+                slow += 1
+                continue
+            if err:
+                failed.append(length * p)
+                why.append(err)
+        if failed and all(re.search(r"decoder.*not found|no decoder|unknown decoder", w, re.I) for w in why):
+            return result("unsure", ["this server can't play its video format"], length)
+        problems = [f"no picture at {', '.join(clock(t) for t in failed)}"] if failed else []
+        if not info["audio"]:
+            problems.append("it has no sound")
+        if len(failed) >= 2:
+            return result("bad", problems, length)
+        if problems:
+            return result("suspect", problems, length)
+        if slow:
+            return result("unsure", ["reading it took too long"], length)
+        return result("ok", [], length)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -729,6 +865,8 @@ class Handler(BaseHTTPRequestHandler):
                 b = self.body()
                 codes = lambda v: [c for c in v if isinstance(c, str) and re.fullmatch(r"[a-z]{2,3}", c)] if isinstance(v, list) else []
                 return self.send(200, clean_tracks(b.get("path"), codes(b.get("audio")), codes(b.get("subs"))))
+            if path == "/check":
+                return self.send(200, check_file(self.body().get("path")))
             if path == "/autopause":
                 enabled = self.body().get("enabled")
                 if not isinstance(enabled, bool):
