@@ -36,7 +36,10 @@ const FETCH_HEADERS_LIMIT_MS = 4 * 60_000
 
 function httpRequest(url, { method, headers, body, timeout }) {
   return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, headers }, (res) => {
+    // Without a Content-Length node sends the body chunked, which the sidecar (Python's
+    // http.server) doesn't read: it would see an empty request.
+    const length = body ? { 'Content-Length': Buffer.byteLength(body) } : {}
+    const req = http.request(url, { method, headers: { ...headers, ...length } }, (res) => {
       let text = ''
       res.setEncoding('utf8')
       res.on('data', (chunk) => { text += chunk })

@@ -73,6 +73,34 @@ test('filesFor: an arr error is reported, not swallowed', async (t) => {
   await assert.rejects(filesFor({ arrId: 7 }, target('movie'), server), /Radarr HTTP 503/)
 })
 
+test('long sidecar calls reach the real sidecar with their body', async (t) => {
+  const { spawn } = await import('child_process')
+  const { mkdtempSync, writeFileSync } = await import('fs')
+  const { tmpdir } = await import('os')
+  const { sidecar } = await import('../server/encode.js')
+  const dir = mkdtempSync(`${tmpdir()}/sidecar-http-`)
+  const file = `${dir}/Amélie.mp4`
+  writeFileSync(file, 'not a video')
+  // The sidecar's own HTTP handler, on a free port, without its ffmpeg start-up check.
+  const py = spawn('python3', ['-c', `
+import importlib.util, sys
+from http.server import ThreadingHTTPServer
+s = importlib.util.spec_from_file_location("sc", "scripts/encode-sidecar.py")
+sc = importlib.util.module_from_spec(s); s.loader.exec_module(sc)
+sc.check_file = lambda p: {"status": "ok", "path": sc.allowed_path(p)}
+h = ThreadingHTTPServer(("127.0.0.1", 0), sc.Handler)
+print(h.server_address[1], flush=True); h.serve_forever()`],
+  { env: { ...process.env, ENCODE_SIDECAR_TOKEN: 't', ENCODE_ROOTS: dir }, stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => py.kill())
+  const port = Number(String(await new Promise((r) => py.stdout.once('data', r))))
+  const server = { host: '127.0.0.1', encodePort: port, encodeToken: 't' }
+  for (const timeout of [10_000, 60 * 60_000]) {
+    const r = await sidecar(server, '/check', { method: 'POST', body: { path: file }, timeout })
+    assert.equal(r.status, 'ok')
+    assert.ok(r.path.normalize().endsWith('Amélie.mp4'))
+  }
+})
+
 test('long sidecar calls outlive fetch\'s 5-minute header limit (uses node:http)', async () => {
   const { createServer } = await import('http')
   const { sidecar } = await import('../server/encode.js')
