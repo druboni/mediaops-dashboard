@@ -96,6 +96,7 @@ interface ContainerInfo {
   status: string
   ports: number[]
   sharedNetwork?: boolean   // other containers use its network (gluetun) — can't be recreated alone
+  update?: { updateAvailable: boolean | null; reason?: string } | null   // from the daily check
 }
 
 interface RemoteContainers {
@@ -599,6 +600,8 @@ function ContainerSection({ title, containers, server, error }: {
             c.state === 'paused'     ? 'bg-yellow-400' :
             c.state === 'restarting' ? 'bg-blue-400 animate-pulse' :
                                        'bg-red-500'
+          // A check made by hand wins; otherwise show an update the daily check found.
+          const update = updateResults[c.id] ?? (c.update?.updateAvailable && !updateOutcome[c.id]?.ok ? c.update : undefined)
           const isRestarting = restartContainer.isPending && restartContainer.variables === c.id
           return (
             <div key={c.id} className="px-4 py-2.5 flex items-center gap-3 group">
@@ -606,12 +609,12 @@ function ContainerSection({ title, containers, server, error }: {
               <div className="flex-1 min-w-0 flex items-center gap-3">
                 <span className="text-sm text-white font-medium truncate">{c.name}</span>
                 <span className="text-xs text-gray-600 truncate hidden sm:block">{c.image}</span>
-                {updateResults[c.id]?.updateAvailable === true && (
+                {update?.updateAvailable === true && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-yellow-900/50 text-yellow-300 font-medium shrink-0">
                     Update available
                   </span>
                 )}
-                {updateResults[c.id]?.updateAvailable === true && !c.sharedNetwork && (
+                {update?.updateAvailable === true && !c.sharedNetwork && (
                   updateContainer.isPending && updateContainer.variables === c.id ? (
                     <span className="text-[10px] text-blue-300 shrink-0 animate-pulse">Updating… (pulling the new image)</span>
                   ) : updateConfirm === c.id ? (
@@ -635,7 +638,7 @@ function ContainerSection({ title, containers, server, error }: {
                     </button>
                   )
                 )}
-                {updateResults[c.id]?.updateAvailable === true && c.sharedNetwork && (
+                {update?.updateAvailable === true && c.sharedNetwork && (
                   <span className="text-[10px] text-gray-600 truncate" title="Other containers use its network, so recreating it alone would cut them off">
                     Update with docker compose
                   </span>
@@ -645,17 +648,17 @@ function ContainerSection({ title, containers, server, error }: {
                     {updateOutcome[c.id].message}
                   </span>
                 )}
-                {updateResults[c.id]?.updateAvailable === false && (
+                {update?.updateAvailable === false && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-900/40 text-green-400 font-medium shrink-0">
                     Up to date
                   </span>
                 )}
-                {updateResults[c.id]?.updateAvailable === null && (
+                {update?.updateAvailable === null && (
                   <span
                     className="text-[10px] text-gray-600 truncate"
-                    title={updateResults[c.id]?.reason}
+                    title={update?.reason}
                   >
-                    {updateResults[c.id]?.reason}
+                    {update?.reason}
                   </span>
                 )}
                 {restartError?.id === c.id && (

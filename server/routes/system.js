@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { getConfig } from './config.js'
 import { addLog } from '../logBuffer.js'
 import { missingDrives, forgetDrive } from '../driveWatch.js'
+import { checkContainer, savedResult, updateState } from '../containerUpdates.js'
 
 // See server/routes/health.js for the full explanation — same optional mount path.
 const PLEX_MOUNT_PATH = process.env.PLEX_MOUNT_PATH || '/mnt/plex'
@@ -308,6 +309,7 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g
 
 async function getDockerContainers(target = null) {
   try {
+    const updates = updateState()
     const raw = await dockerApiGet(target, '/containers/json?all=1')
     if (!Array.isArray(raw)) return null
     const list = raw
@@ -319,6 +321,7 @@ async function getDockerContainers(target = null) {
         state:  c.State  ?? 'unknown',   // 'running' | 'exited' | 'paused' | 'restarting' | ...
         status: c.Status ?? '',           // human string, e.g. "Up 3 hours"
         fullId: c.Id ?? '',
+        imageId: c.ImageID ?? '',
         networkOf: (c.HostConfig?.NetworkMode ?? '').startsWith('container:') ? c.HostConfig.NetworkMode.slice(10) : null,
         ports:  (c.Ports ?? [])
           .filter((p) => p.PublicPort)
@@ -335,8 +338,10 @@ async function getDockerContainers(target = null) {
     // Others run inside this one's network (network_mode: service:gluetun).
     // Recreating it would leave them pointing at a container that's gone.
     const parents = new Set(list.map((c) => c.networkOf).filter(Boolean))
-    return list.map(({ fullId, networkOf, ...c }) => ({
+    return list.map(({ fullId, networkOf, imageId, ...c }) => ({
       ...c,
+      // From the daily check (server/containerUpdates.js), if it still applies.
+      update: savedResult(updates, target?.id ?? 'local', c.name, imageId),
       sharedNetwork: parents.has(fullId) || parents.has(c.name),
     }))
   } catch (err) {
@@ -370,58 +375,16 @@ async function runSpeedtest(host, port) {
   return d
 }
 
-// Splits an image reference like "lscr.io/linuxserver/radarr:latest" or
-// "portainer/portainer-ce:latest" or "alpine" into a registry API host, repo
-// path, and tag — following the same "does the first segment look like a
-// hostname" heuristic Docker itself uses to decide whether a ref is on Docker
-// Hub (implicit, no host segment) or some other registry.
-function parseImageRef(ref) {
-  let rest = ref.split('@')[0] // drop any @sha256:... digest suffix
-  const lastSlash = rest.lastIndexOf('/')
-  const lastColon = rest.lastIndexOf(':')
-  let tag = 'latest'
-  if (lastColon > lastSlash) {
-    tag = rest.slice(lastColon + 1)
-    rest = rest.slice(0, lastColon)
-  }
-  const firstSeg = rest.split('/')[0]
-  const isRegistryHost = firstSeg.includes('.') || firstSeg.includes(':') || firstSeg === 'localhost'
-  if (isRegistryHost) {
-    return { host: firstSeg, repo: rest.slice(firstSeg.length + 1), tag }
-  }
-  return { host: 'registry-1.docker.io', repo: rest.includes('/') ? rest : `library/${rest}`, tag }
-}
-
-const MANIFEST_ACCEPT = [
-  'application/vnd.docker.distribution.manifest.list.v2+json',
-  'application/vnd.docker.distribution.manifest.v2+json',
-  'application/vnd.oci.image.index.v1+json',
-  'application/vnd.oci.image.manifest.v1+json',
-].join(', ')
-
-// Discovers the registry's token endpoint from the standard 401 challenge on
-// /v2/ (works for Docker Hub, ghcr.io, and mirrors like lscr.io that delegate
-// to ghcr.io under the hood), then fetches the manifest digest for the tag.
-async function getRemoteDigest(host, repo, tag) {
-  const pingRes = await fetch(`https://${host}/v2/`, { signal: AbortSignal.timeout(8000) })
-  const challenge = pingRes.headers.get('www-authenticate') || ''
-  const realmMatch = challenge.match(/realm="([^"]+)"/)
-  if (!realmMatch) throw new Error(`${host} does not support registry token auth discovery`)
-  const serviceMatch = challenge.match(/service="([^"]+)"/)
-  const tokenUrl = `${realmMatch[1]}?service=${encodeURIComponent(serviceMatch?.[1] ?? '')}&scope=${encodeURIComponent(`repository:${repo}:pull`)}`
-
-  const tokenRes = await fetch(tokenUrl, { signal: AbortSignal.timeout(8000) })
-  if (!tokenRes.ok) throw new Error(`Registry token request failed: HTTP ${tokenRes.status}`)
-  const { token } = await tokenRes.json()
-
-  const manifestRes = await fetch(`https://${host}/v2/${repo}/manifests/${tag}`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
-    signal: AbortSignal.timeout(8000),
-  })
-  if (!manifestRes.ok) throw new Error(`Manifest request failed: HTTP ${manifestRes.status}`)
-  const digest = manifestRes.headers.get('docker-content-digest')
-  if (!digest) throw new Error('Registry did not return a content digest')
-  return digest
+/** Every server whose containers MediaOps can list, for the daily update check. */
+export async function containerHosts() {
+  const servers = ((await getConfig()).monitoredServers ?? []).filter(hasDockerSidecar)
+  const hosts = servers.map((s) => ({
+    id: s.id, name: s.name, get: (path) => dockerApiGet(s, path), list: () => getDockerContainers(s),
+  }))
+  // null = no Docker socket mounted, so there's nothing local to check.
+  const local = await getDockerContainers()
+  if (local) hosts.unshift({ id: 'local', name: 'MediaOps host', get: (path) => dockerApiGet(null, path), list: async () => local })
+  return hosts
 }
 
 export default async function systemRoutes(fastify) {
@@ -541,28 +504,8 @@ export default async function systemRoutes(fastify) {
     const target = await dockerTarget(request, reply)
     if (target === undefined) return reply
     try {
-      const info = await dockerApiGet(target, `/containers/${id}/json`)
-      const imageRef = info?.Config?.Image
-      if (!imageRef) return reply.status(404).send({ error: 'Container not found' })
-
-      // A newer image already pulled (e.g. by docker compose pull) takes over the
-      // tag, leaving the running container on an untagged image with no digest.
-      const tagged = await dockerApiGet(target, `/images/${encodeURIComponent(imageRef)}/json`).catch(() => null)
-      if (tagged?.Id && tagged.Id !== info.Image) {
-        return { updateAvailable: true, reason: 'A newer image is already downloaded' }
-      }
-
-      const imgInfo = await dockerApiGet(target, `/images/${encodeURIComponent(info.Image)}/json`)
-      const repoDigests = imgInfo?.RepoDigests ?? []
-      if (repoDigests.length === 0) {
-        return { updateAvailable: null, reason: 'Locally built image — nothing upstream to compare against' }
-      }
-      const localDigest = repoDigests[0].split('@')[1]
-
-      const { host, repo, tag } = parseImageRef(imageRef)
-      const remoteDigest = await getRemoteDigest(host, repo, tag)
-
-      return { updateAvailable: remoteDigest !== localDigest, localDigest, remoteDigest }
+      const result = await checkContainer((path) => dockerApiGet(target, path), id)
+      return result ?? reply.status(404).send({ error: 'Container not found' })
     } catch (err) {
       return reply.status(502).send({ error: err.message })
     }

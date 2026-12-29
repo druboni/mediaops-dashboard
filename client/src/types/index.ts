@@ -103,6 +103,7 @@ export interface Config {
   autoDeleteAfterImport?: boolean
   replaceDeadTorrents?: boolean
   removeBadFiles?: boolean
+  checkContainerUpdates?: boolean
   notifications?: NotificationsConfig
   additionalInstances?: Record<ArrInstanceType, ArrInstance[]>
   monitoredServers?: MonitoredServer[]

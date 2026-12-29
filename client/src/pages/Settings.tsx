@@ -195,6 +195,7 @@ export default function Settings() {
   const [autoDeleteAfterImport, setAutoDeleteAfterImport] = useState(false)
   const [replaceDeadTorrents, setReplaceDeadTorrents] = useState(true)
   const [removeBadFiles, setRemoveBadFiles] = useState(true)
+  const [checkContainerUpdates, setCheckContainerUpdates] = useState(true)
   const [shareCalendar, setShareCalendar] = useState(false)
   const [copied, setCopied] = useState<'link' | 'token' | null>(null)
   const [regenerating, setRegenerating] = useState<'link' | 'token' | null>(null)
@@ -235,6 +236,8 @@ export default function Settings() {
       setReplaceDeadTorrents(config.replaceDeadTorrents)
     if (typeof config?.removeBadFiles === 'boolean')
       setRemoveBadFiles(config.removeBadFiles)
+    if (typeof config?.checkContainerUpdates === 'boolean')
+      setCheckContainerUpdates(config.checkContainerUpdates)
     if (config?.notifications) setNotifications(config.notifications)
     if (config?.additionalInstances) setAdditionalInstances(config.additionalInstances)
     if (config?.monitoredServers) setMonitoredServers(config.monitoredServers)
@@ -312,7 +315,7 @@ export default function Settings() {
     setSaved(false)
     try {
       await updateConfig({
-        ...config!, services, links, autoDeleteAfterImport, replaceDeadTorrents, removeBadFiles, notifications, additionalInstances, monitoredServers,
+        ...config!, services, links, autoDeleteAfterImport, replaceDeadTorrents, removeBadFiles, checkContainerUpdates, notifications, additionalInstances, monitoredServers,
         // Only `enabled` is honoured server-side; the secret is never taken from here.
         publicCalendar: {
           secret: config?.publicCalendar?.secret ?? '',
@@ -531,6 +534,20 @@ export default function Settings() {
           port and token (this machine's own containers always show up).
         </p>
         <MonitoredServersBlock servers={monitoredServers} onChange={setMonitoredServers} />
+        <div className="mt-3 bg-gray-900 border border-gray-800 rounded-lg p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm text-white font-medium mb-0.5">Check for container updates</p>
+              <p className="text-xs text-gray-500 leading-relaxed">
+                Once a day, every container on the System page is compared with the newest image. Outdated ones are marked there,
+                and you get one notification when something new is waiting. Nothing is updated by itself.
+              </p>
+            </div>
+            <div className="shrink-0 mt-0.5">
+              <Toggle enabled={checkContainerUpdates} onChange={setCheckContainerUpdates} />
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Downloads */}

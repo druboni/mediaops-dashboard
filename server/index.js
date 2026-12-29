@@ -15,7 +15,7 @@ import logsRoutes from './routes/logs.js'
 import overseerrRoutes from './routes/overseerr.js'
 import requestersRoutes from './routes/requesters.js'
 import healthRoutes from './routes/health.js'
-import systemRoutes from './routes/system.js'
+import systemRoutes, { containerHosts } from './routes/system.js'
 import searchRoutes from './routes/search.js'
 import wantedRoutes from './routes/wanted.js'
 import languageRoutes from './routes/language.js'
@@ -35,6 +35,7 @@ import { startPlexAddedAtSweep } from './plexAddedAt.js'
 import { startEncodeSweep } from './encode.js'
 import { startDriveWatch } from './driveWatch.js'
 import { startScheduler } from './scheduler.js'
+import { startContainerUpdateCheck } from './containerUpdates.js'
 import { startDeployStatusWatch } from './deployStatus.js'
 import { JWT_SECRET } from './secret.js'
 
@@ -111,3 +112,4 @@ startPlexAddedAtSweep()
 startEncodeSweep()
 startDriveWatch()
 startScheduler()
+startContainerUpdateCheck(containerHosts)

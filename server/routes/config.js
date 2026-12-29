@@ -16,6 +16,8 @@ const DEFAULT_CONFIG = {
   replaceDeadTorrents: true,
   // Remove releases containing programs or archives (see server/badFiles.js).
   removeBadFiles: true,
+  // Look for newer container images once a day (see server/containerUpdates.js).
+  checkContainerUpdates: true,
   notifications: {
     discordWebhookUrl: '',
     mediaAddedEnabled: false,
@@ -190,6 +192,8 @@ export default async function configRoutes(fastify) {
       updated.replaceDeadTorrents = request.body.replaceDeadTorrents
     if (typeof request.body.removeBadFiles === 'boolean')
       updated.removeBadFiles = request.body.removeBadFiles
+    if (typeof request.body.checkContainerUpdates === 'boolean')
+      updated.checkContainerUpdates = request.body.checkContainerUpdates
     if (request.body.notifications && typeof request.body.notifications === 'object') {
       updated.notifications = { ...current.notifications, ...request.body.notifications }
     }
