@@ -125,6 +125,10 @@ export async function checkContainer(dockerGet, id, lookup = remoteDigests) {
   // tag, leaving the running container on an untagged image with no digest.
   const tagged = await dockerGet(`/images/${encodeURIComponent(imageRef)}/json`).catch(() => null)
   if (tagged?.Id && tagged.Id !== image) {
+    // Unless it's a local rebuild: those are deployed by hand, not from a registry.
+    // If the registry can't be asked, the pulled image still says enough.
+    const remote = tagged.RepoDigests?.length === 0 ? null : await lookup(imageRef).catch(() => undefined)
+    if (remote === null) return { updateAvailable: null, reason: LOCAL_IMAGE, image }
     return { updateAvailable: true, reason: 'A newer image is already downloaded', image, latest: tagged.Id }
   }
 

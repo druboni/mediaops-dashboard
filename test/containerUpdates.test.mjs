@@ -36,7 +36,10 @@ test('checkContainer: outdated, current, already pulled, locally built, gone', a
   assert.equal((await checkContainer(get, 'a', async () => ['sha256:index', 'sha256:old'])).updateAvailable, false)
   assert.equal((await checkContainer(get, 'a', async () => null)).updateAvailable, null)
   const pulled = docker({ a: app('x/a:latest') }, { 'x/a:latest': 'id-newer' })
-  assert.match((await checkContainer(pulled, 'a', () => assert.fail('no lookup needed'))).reason, /already downloaded/)
+  assert.match((await checkContainer(pulled, 'a', async () => ['sha256:new'])).reason, /already downloaded/)
+  assert.match((await checkContainer(pulled, 'a', async () => { throw new Error('timed out') })).reason, /already downloaded/)
+  // A rebuilt local image isn't an update.
+  assert.equal((await checkContainer(pulled, 'a', async () => null)).updateAvailable, null)
   const local = docker({ a: app('mine', null) })
   assert.equal((await checkContainer(local, 'a', () => assert.fail('no lookup needed'))).updateAvailable, null)
   assert.equal(await checkContainer(async () => ({ message: 'No such container' }), 'zzz'), null)
