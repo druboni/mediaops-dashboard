@@ -24,6 +24,10 @@ const CHECK_TIMEZONE = process.env.CONTAINER_CHECK_TIMEZONE || 'America/Los_Ange
 const TICK_MS = 60_000
 const LOOKUP_TIMEOUT_MS = 15_000
 const PARALLEL = 4
+const RETRY_MS = Number(process.env.CONTAINER_CHECK_RETRY_MS) || 10_000
+
+// lscr.io only redirects to these, and refuses a dozen lookups in a row (HTTP 429).
+const MIRROR_OF = { 'lscr.io': 'ghcr.io' }
 
 function load() {
   try { return JSON.parse(readFileSync(STATE_PATH, 'utf8')) } catch (err) {
@@ -81,8 +85,7 @@ async function hubDigests(repo, tag) {
 }
 
 // Discovers the registry's token endpoint from the standard 401 challenge on
-// /v2/ (works for ghcr.io, and mirrors like lscr.io that delegate to ghcr.io
-// under the hood), then asks for the tag's manifest digest.
+// /v2/ (works for ghcr.io and others), then asks for the tag's manifest digest.
 async function registryDigests(host, repo, tag) {
   const pingRes = await get(`https://${host}/v2/`)
   const challenge = pingRes.headers.get('www-authenticate') || ''
@@ -93,6 +96,7 @@ async function registryDigests(host, repo, tag) {
   if (!tokenRes.ok) throw new Error(`Registry token request failed: HTTP ${tokenRes.status}`)
   const { token } = await tokenRes.json()
   const res = await get(`https://${host}/v2/${repo}/manifests/${tag}`, {
+    method: 'HEAD',
     headers: { Authorization: `Bearer ${token}`, Accept: MANIFEST_ACCEPT },
   })
   if (!res.ok) throw new Error(`Manifest request failed: HTTP ${res.status}`)
@@ -103,9 +107,12 @@ async function registryDigests(host, repo, tag) {
 
 export async function remoteDigests(imageRef) {
   const { host, repo, tag } = parseImageRef(imageRef)
-  const lookup = () => (host === 'docker.io' ? hubDigests(repo, tag) : registryDigests(host, repo, tag))
-  // One slow answer shouldn't cost a day, so ask twice.
-  try { return await lookup() } catch { return lookup() }
+  const lookup = () => (host === 'docker.io' ? hubDigests(repo, tag) : registryDigests(MIRROR_OF[host] ?? host, repo, tag))
+  // One slow or refused answer shouldn't cost a day, so ask again a little later.
+  try { return await lookup() } catch {
+    await new Promise((r) => setTimeout(r, RETRY_MS))
+    return lookup()
+  }
 }
 
 const LOCAL_IMAGE = 'Locally built image — nothing upstream to compare against'

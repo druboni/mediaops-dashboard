@@ -58,6 +58,23 @@ test('Docker Hub goes through the website API; 404 means not on the Hub', async 
   } finally { f.restore() }
 })
 
+test('lscr.io images are looked up on ghcr.io, and a refusal is retried', async () => {
+  const real = globalThis.fetch
+  const asked = []
+  globalThis.fetch = async (url, opts = {}) => {
+    asked.push(`${opts.method ?? 'GET'} ${url}`)
+    if (url === 'https://ghcr.io/v2/') return new Response('', { status: 401, headers: { 'www-authenticate': 'Bearer realm="https://ghcr.io/token",service="ghcr.io"' } })
+    if (url.startsWith('https://ghcr.io/token')) return Response.json({ token: 't' })
+    const refused = asked.filter((a) => a.startsWith('HEAD')).length === 1
+    return refused ? new Response(null, { status: 429 }) : new Response(null, { headers: { 'docker-content-digest': 'sha256:x' } })
+  }
+  try {
+    assert.deepEqual(await remoteDigests('lscr.io/linuxserver/sonarr:latest'), ['sha256:x'])
+    assert.equal(asked.at(-1), 'HEAD https://ghcr.io/v2/linuxserver/sonarr/manifests/latest')
+    assert.ok(asked.every((a) => !a.includes('lscr.io')))
+  } finally { globalThis.fetch = real }
+})
+
 test('runUpdateCheck: one alert per new image, kept results, one lookup per image', async () => {
   const config = await getConfig()
   await saveConfig({ ...config, notifications: { ...config.notifications, discordWebhookUrl: 'http://discord.test/hook' } })
