@@ -27,12 +27,14 @@ import mediaRoutes from './routes/media.js'
 import publicCalendarRoutes from './routes/publicCalendar.js'
 import webhookRoutes from './routes/webhooks.js'
 import encodeRoutes from './routes/encode.js'
+import scheduleRoutes from './routes/schedule.js'
 import { startAutoBackup } from './autoBackup.js'
 import { startDeadTorrentSweep } from './deadTorrents.js'
 import { startBadFileSweep } from './badFiles.js'
 import { startPlexAddedAtSweep } from './plexAddedAt.js'
 import { startEncodeSweep } from './encode.js'
 import { startDriveWatch } from './driveWatch.js'
+import { startScheduler } from './scheduler.js'
 import { startDeployStatusWatch } from './deployStatus.js'
 import { JWT_SECRET } from './secret.js'
 
@@ -72,6 +74,7 @@ await fastify.register(statsRoutes,   { prefix: '/api/stats' })
 await fastify.register(plexRoutes,    { prefix: '/api/plex' })
 await fastify.register(mediaRoutes,   { prefix: '/api/media' })
 await fastify.register(encodeRoutes,  { prefix: '/api/encode' })
+await fastify.register(scheduleRoutes, { prefix: '/api/schedule' })
 // Unauthenticated by design (secret-gated, read-only) — see the route file.
 await fastify.register(publicCalendarRoutes, { prefix: '/api/public/calendar' })
 await fastify.register(webhookRoutes, { prefix: '/api/webhooks' })
@@ -107,3 +110,4 @@ startBadFileSweep()
 startPlexAddedAtSweep()
 startEncodeSweep()
 startDriveWatch()
+startScheduler()

@@ -5,7 +5,7 @@ import { useConfig } from '../store/config'
 import { useAuth } from '../store/auth'
 import type { ServiceName, QuickLink } from '../types'
 import {
-  Activity, BarChart3, CalendarDays, Captions, Clapperboard, Crosshair, Download, ExternalLink, Film,
+  Activity, BarChart3, CalendarClock, CalendarDays, Captions, Clapperboard, Crosshair, Download, ExternalLink, Film,
   Headphones, History, Inbox, LayoutDashboard, Library, ListMusic, LogOut, Music, Radar, Recycle,
   ScrollText, Search, Server, Settings, SlidersHorizontal, Target, Tv, type LucideIcon,
 } from 'lucide-react'
@@ -46,6 +46,7 @@ const ICONS: Record<string, LucideIcon> = {
   '/indexers': Radar,
   '/arr-manage': SlidersHorizontal,
   '/wanted': Target,
+  '/scheduled': CalendarClock,
   '/reclaim': Recycle,
   '/history': History,
   '/stats': BarChart3,
@@ -103,6 +104,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: 'Sonarr / Radarr / Lidarr', path: '/arr-manage', anyOf: ['sonarr', 'radarr', 'lidarr'] },
       { label: 'Wanted',    path: '/wanted',   anyOf: ['radarr', 'sonarr'] },
+      { label: 'Scheduled', path: '/scheduled', service: 'radarr' },
       { label: 'Reclaim',   path: '/reclaim',  anyOf: ['radarr', 'sonarr'] },
       { label: 'History',   path: '/history',  anyOf: ['radarr', 'sonarr', 'lidarr'] },
       { label: 'Stats',     path: '/stats',    service: 'tautulli' },
