@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { judge, checkImport, fileCheckEnabled, setFileCheck, fileCheckLog } from '../server/fileCheck.js'
+import { judge, colorOf, checkImport, fileCheckEnabled, setFileCheck, fileCheckLog } from '../server/fileCheck.js'
 
 test('judge: passes the sidecar result through', () => {
   assert.deepEqual(judge({ status: 'ok', problems: [], duration: 6000 }, 100), { status: 'ok', problems: [] })
@@ -39,6 +39,27 @@ test('checkImport: asks the sidecar with the mapped path and logs the verdict', 
   // The encoder being away is not the file's fault.
   assert.equal(await checkImport(item, server, 142), 'unsure')
   assert.equal(fileCheckLog()[0].status, 'unsure')
+})
+
+test('checkImport: a color problem is logged but the file still counts as good', async () => {
+  const color = { kind: 'Dolby Vision', problems: ['no regular HDR'], notes: [] }
+  const srv = http.createServer((req, res) => {
+    req.resume().on('end', () => res.end(JSON.stringify({ status: 'ok', problems: [], duration: 6000, color })))
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const server = { host: '127.0.0.1', encodePort: srv.address().port, encodeToken: 't' }
+  try {
+    assert.equal(await checkImport({ kind: 'movie', arrPath: '/data/media/movies/B/b.mkv', label: 'B' }, server, 100), 'ok')
+  } finally {
+    srv.close()
+    srv.closeAllConnections()
+  }
+  assert.deepEqual(fileCheckLog()[0].color, color)
+})
+
+test('colorOf: an older sidecar gives no color answer', () => {
+  assert.equal(colorOf({ status: 'ok' }), null)
+  assert.equal(colorOf(null), null)
 })
 
 test('the switch defaults to on and remembers off', () => {

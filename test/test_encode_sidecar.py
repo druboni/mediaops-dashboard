@@ -321,17 +321,64 @@ def box(kind, size, body=b""):
     return size.to_bytes(4, "big") + kind + body
 
 
+SDR = {"color_transfer": "bt709", "color_primaries": "bt709", "color_space": "bt709", "color_range": "tv", "pix_fmt": "yuv420p", "height": 1080}
+HDR = {"color_transfer": "smpte2084", "color_primaries": "bt2020", "color_space": "bt2020nc", "color_range": "tv", "pix_fmt": "yuv420p10le", "height": 2160}
+MASTERING = {"side_data_type": "Mastering display metadata"}
+RPU = {"side_data_type": "Dolby Vision RPU Data"}
+
+
+def dovi(profile, compat):
+    return {"side_data_type": "DOVI configuration record", "dv_profile": profile, "dv_bl_signal_compatibility_id": compat}
+
+
+class ColorCheck(unittest.TestCase):
+    def problems(self, stream, side=()):
+        return sc.color_check(stream, list(side))["problems"]
+
+    def test_good_files_raise_nothing(self):
+        for stream, side in [
+            (SDR, []), ({}, []), (HDR, [MASTERING]), (HDR, [dovi(8, 1), MASTERING, RPU]), (HDR, [dovi(7, 6), MASTERING, RPU]),
+            ({**HDR, "color_transfer": "arib-std-b67"}, [dovi(8, 4), RPU]),
+            (HDR, [dovi(8, 1), MASTERING]),   # newer Dolby Vision data this ffmpeg can't read
+        ]:
+            self.assertEqual(sc.color_check(stream, side)["problems"], [], (stream, side))
+            self.assertEqual(sc.color_check(stream, side)["notes"], [], (stream, side))
+
+    def test_dolby_vision_without_a_fallback(self):
+        self.assertEqual(len(self.problems({"color_range": "pc"}, [dovi(5, 0), RPU])), 1)
+        self.assertIn("no regular HDR", self.problems({}, [dovi(5, 0)])[0])
+
+    def test_dolby_vision_label_left_behind_by_a_re_encode(self):
+        self.assertIn("no Dolby Vision or brightness data", self.problems(HDR, [dovi(8, 1)])[0])
+
+    def test_contradicting_or_missing_labels(self):
+        self.assertIn("labeled bt709", self.problems(SDR, [dovi(8, 1), MASTERING])[0])
+        self.assertIn("bt709/bt2020nc", self.problems({**HDR, "color_primaries": "bt709"}, [MASTERING])[0])
+        self.assertIn("missing", self.problems({**HDR, "color_primaries": None}, [MASTERING])[0])
+        self.assertIn("isn't labeled HDR", self.problems(SDR, [MASTERING])[0])
+        self.assertIn("full-range", self.problems({**HDR, "color_range": "pc"}, [MASTERING])[0])
+
+    def test_milder_things_are_only_notes(self):
+        r = sc.color_check(HDR, [])
+        self.assertEqual((r["problems"], len(r["notes"])), ([], 1))
+        r = sc.color_check({"pix_fmt": "yuv420p10le", "height": 2160}, [])
+        self.assertEqual((r["problems"], len(r["notes"])), ([], 1))
+
+
 class CheckFile(Base):
     def setUp(self):
         super().setUp()
         self.addCleanup(setattr, sc, "probe", REAL_PROBE)
         self.addCleanup(setattr, sc, "sample_frames", sc.sample_frames)
+        self.addCleanup(setattr, sc, "color_probe", sc.color_probe)
+        sc.color_probe = lambda p, i: (SDR, [])
         sc.probe = lambda p: info(duration=1000.0)
         sc.sample_frames = lambda *a: None
         self.path = mkv(os.path.join(ROOT, "check.mkv"), b"x" * 5000)
 
     def test_a_good_file(self):
-        self.assertEqual(sc.check_file(self.path), {"status": "ok", "problems": [], "duration": 1000.0})
+        self.assertEqual(sc.check_file(self.path), {
+            "status": "ok", "problems": [], "duration": 1000.0, "color": {"kind": None, "problems": [], "notes": []}})
 
     def test_a_cut_off_mkv(self):
         mkv(self.path, b"x" * 5000, declared=20000)
@@ -386,6 +433,16 @@ class CheckFile(Base):
         self.assertEqual(sc.video_seconds(v), 7781.5)
         v["video"] = [{"index": 0, "tags": {"DURATION": "02:09:41.500000000"}}]
         self.assertEqual(sc.video_seconds(v), 7781.5)
+
+    def test_a_color_problem_or_failed_color_read_never_changes_the_status(self):
+        sc.color_probe = lambda p, i: (HDR, [dovi(5, 0)])
+        r = sc.check_file(self.path)
+        self.assertEqual((r["status"], len(r["color"]["problems"])), ("ok", 1))
+        def broken(p, i):
+            raise ValueError("not JSON")
+        sc.color_probe = broken
+        r = sc.check_file(self.path)
+        self.assertEqual((r["status"], r["color"]), ("ok", None))
 
     def test_outside_roots_is_refused(self):
         with self.assertRaises(sc.JobError):

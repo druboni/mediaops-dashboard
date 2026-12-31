@@ -116,7 +116,7 @@ function BadFileLog() {
 interface FileCheckState {
   enabled: boolean
   configured: boolean
-  log: { time: number; label: string; status: 'ok' | 'suspect' | 'bad' | 'unsure'; problems: string[] }[]
+  log: { time: number; label: string; status: 'ok' | 'suspect' | 'bad' | 'unsure'; problems: string[]; color?: { kind: string | null; problems: string[]; notes: string[] } }[]
 }
 
 const FILE_CHECK_LABEL = {
@@ -143,8 +143,8 @@ function FileCheckCard() {
           <p className="text-sm text-white font-medium mb-0.5">Check new files</p>
           <p className="text-xs text-gray-500 leading-relaxed">
             After Sonarr or Radarr import a movie or episode, make sure it isn't cut off, has picture and sound, plays at
-            several points and is about the right length. A bad file sends an alert to your notification channels. Nothing is
-            deleted or replaced. Applies right away.
+            several points, is about the right length, and has color labels that won't look wrong on some devices. A problem
+            sends an alert to your notification channels. Nothing is deleted or replaced. Applies right away.
           </p>
           {data && !data.configured && (
             <p className="text-xs text-yellow-400 mt-1">Needs a server with Encode set up under Monitored Servers.</p>
@@ -170,6 +170,12 @@ function FileCheckCard() {
                 <p className={FILE_CHECK_LABEL[e.status][1]}>
                   {FILE_CHECK_LABEL[e.status][0]}{e.problems.length > 0 && `: ${e.problems.join('; ')}`}
                 </p>
+                {e.color && e.color.problems.length > 0 && (
+                  <p className="text-amber-400">Colors may look wrong: {e.color.problems.join('; ')}</p>
+                )}
+                {e.color && e.color.problems.length === 0 && e.color.notes.length > 0 && (
+                  <p className="text-gray-500">Color note: {e.color.notes.join('; ')}</p>
+                )}
               </div>
             ))}
           </div>

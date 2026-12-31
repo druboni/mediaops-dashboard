@@ -60,7 +60,10 @@ API:
     POST /check                {path}: is this video whole and playable? Read-only. Compares
                                the size the container declares with the size on disk, then
                                decodes a couple of frames at several points.
-                               -> {status: ok|suspect|bad|unsure, problems: [..], duration}
+                               -> {status: ok|suspect|bad|unsure, problems: [..], duration,
+                               color}. color says whether the picture's color labels are
+                               likely to look wrong on some devices: {kind, problems, notes},
+                               or null if that couldn't be read. It never affects status.
     DELETE /jobs/{id}          forget a finished job
 """
 
@@ -786,13 +789,76 @@ def sample_frames(path, index, at):
     return out.stderr.strip()[-200:] or "no picture"
 
 
+def color_probe(path, index):
+    """The video stream plus its first frame, where HDR10 and Dolby Vision data often only live."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", str(index), "-read_intervals", "%+#1",
+         "-show_streams", "-show_frames", "-print_format", "json", path],
+        capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
+    data = json.loads(out.stdout)
+    stream, frame = data["streams"][0], (data.get("frames") or [{}])[0]
+    return stream, (stream.get("side_data_list") or []) + (frame.get("side_data_list") or [])
+
+
+# The base picture a Dolby Vision file promises to devices without Dolby Vision, by
+# its bl_signal_compatibility_id. 0 = none.
+DV_FALLBACK = {1: "smpte2084", 2: "bt709", 4: "arib-std-b67", 6: "smpte2084"}
+
+
+def color_check(stream, side):
+    """{kind, problems, notes}. problems: labels that make players show wrong colors.
+    notes: milder or unproven, only worth writing down."""
+    dv = next((d for d in side if "dv_profile" in d), None)
+    types = {d.get("side_data_type") for d in side}
+    mastering = "Mastering display metadata" in types
+    transfer, primaries, matrix = (stream.get(k) for k in ("color_transfer", "color_primaries", "color_space"))
+    unset = (None, "unknown", "reserved")
+    is_hdr = transfer in HDR_TRANSFERS
+    kind = "Dolby Vision" if dv else HDR_TRANSFERS.get(transfer) or ("HDR" if mastering else None)
+    problems, notes = [], []
+    if dv:
+        fallback = DV_FALLBACK.get(dv.get("dv_bl_signal_compatibility_id"))
+        if not fallback:
+            # Its labels are meant to be odd: only a Dolby Vision player can read it.
+            return {"kind": kind, "notes": [], "problems": [
+                "Dolby Vision with no regular HDR to fall back on: green or purple on devices without Dolby Vision"]}
+        if transfer not in unset and transfer != fallback:
+            problems.append(f"labeled Dolby Vision, but its colors are labeled {transfer}")
+        # This ffmpeg can't read some newer Dolby Vision data, so only call it missing
+        # when the brightness info is gone too, as after a careless re-encode.
+        if not mastering and not types & {"Dolby Vision RPU Data", "Dolby Vision Metadata"}:
+            problems.append("labeled Dolby Vision, but no Dolby Vision or brightness data was found in it")
+    elif mastering and not is_hdr:
+        problems.append("has HDR brightness data, but isn't labeled HDR: washed out or too dark")
+    if is_hdr:
+        if primaries in unset or matrix in unset:
+            problems.append("HDR with some color labels missing")
+        elif primaries != "bt2020" or not matrix.startswith("bt2020"):
+            problems.append(f"HDR, but its colors are labeled {primaries}/{matrix}")
+        if stream.get("color_range") == "pc":
+            problems.append("HDR with an unusual full-range label: washed out or too dark on some devices")
+        if transfer == "smpte2084" and not mastering and not problems:
+            notes.append("HDR without brightness data: each device guesses how bright to show it")
+    elif not kind and transfer in unset and primaries in unset and (stream.get("height") or 0) > 1200 and "10" in (stream.get("pix_fmt") or ""):
+        notes.append("10-bit 4K with no color labels")
+    return {"kind": kind, "problems": problems, "notes": notes}
+
+
+def color_result(path, index):
+    try:
+        return color_check(*color_probe(path, index))
+    except (subprocess.TimeoutExpired, OSError, ValueError, KeyError, IndexError):
+        return None
+
+
 def clock(t):
     return f"{int(t) // 3600}:{int(t) % 3600 // 60:02d}:{int(t) % 60:02d}"
 
 
 def check_file(path):
     real = allowed_path(path)
-    result = lambda status, problems, duration=None: {"status": status, "problems": problems, "duration": duration}
+    color = None
+    result = lambda status, problems, duration=None: {"status": status, "problems": problems, "duration": duration, "color": color}
     with check_lock:
         size, declared = os.path.getsize(real), declared_size(real)
         if declared and size < declared - 1024:
@@ -805,6 +871,7 @@ def check_file(path):
             return result("unsure", ["opening it took too long"])
         if not info["video"]:
             return result("bad", ["it has no picture"])
+        color = color_result(real, info["video"][0]["index"])
         length = video_seconds(info)
         if length <= 0:
             return result("unsure", ["its length is unknown"])

@@ -11,6 +11,10 @@ import { sendAlert } from './notify.js'
 // channel and is written to file-checks.jsonl next to config.json. The file itself is
 // never changed, deleted or replaced here.
 //
+// The same answer says whether the file's color labels are likely to look wrong on some
+// devices (Dolby Vision with no fallback, HDR labels that are missing or contradict each
+// other). That gets its own alert and never makes a file "broken".
+//
 // Runs from the import queue in trackCleanup.js. On/off lives in file-check.json (on
 // by default), so saving Settings can't reset it.
 
@@ -62,17 +66,26 @@ export function judge(result, runtime) {
   return { status, problems }
 }
 
-/** Check one imported file; alerts if it's broken or suspicious. Never throws. */
+/** The sidecar's color answer: { kind, problems, notes }, or null from an older sidecar or a failed read. */
+export function colorOf(result) {
+  const c = result?.color
+  if (!c) return null
+  return { kind: c.kind ?? null, problems: c.problems ?? [], notes: c.notes ?? [] }
+}
+
+/** Check one imported file; alerts if it's broken, suspicious, or its colors may look wrong. Never throws. */
 export async function checkImport(item, server, runtime) {
-  let verdict
+  let verdict, color = null
   try {
     const path = mapPath(item.arrPath, server)
-    verdict = judge(await sidecar(server, '/check', { method: 'POST', body: { path }, timeout: CHECK_TIMEOUT_MS }), runtime)
+    const result = await sidecar(server, '/check', { method: 'POST', body: { path }, timeout: CHECK_TIMEOUT_MS })
+    verdict = judge(result, runtime)
+    color = colorOf(result)
   } catch (err) {
     verdict = { status: 'unsure', problems: [`the check didn't run: ${err.message}`] }
   }
   const { status, problems } = verdict
-  record({ time: Date.now(), label: item.label, kind: item.kind, path: item.arrPath, status, problems })
+  record({ time: Date.now(), label: item.label, kind: item.kind, path: item.arrPath, status, problems, ...(color ? { color } : {}) })
   const why = problems.join('; ')
   if (status === 'ok') {
     addLog('info', `[fileCheck] ${item.label}: file is good`, { service: 'system' })
@@ -83,6 +96,14 @@ export async function checkImport(item, server, runtime) {
     const title = status === 'bad' ? 'Broken download' : 'Download may be broken'
     await sendAlert(title, `${item.label}\n${why}`, { color: status === 'bad' ? 0xef4444 : 0xf59e0b })
       .catch((err) => addLog('warn', `[fileCheck] alert failed: ${err.message}`, { service: 'system' }))
+  }
+  if (color?.problems.length) {
+    const what = color.problems.join('; ')
+    addLog('warn', `[fileCheck] ${item.label}: colors may look wrong: ${what}`, { service: 'system' })
+    await sendAlert('Colors may look wrong on some devices', `${item.label}\n${what}`, { color: 0xf59e0b })
+      .catch((err) => addLog('warn', `[fileCheck] alert failed: ${err.message}`, { service: 'system' }))
+  } else if (color?.notes.length) {
+    addLog('info', `[fileCheck] ${item.label}: color note: ${color.notes.join('; ')}`, { service: 'system' })
   }
   return status
 }
