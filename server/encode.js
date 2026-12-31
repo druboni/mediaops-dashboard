@@ -88,13 +88,21 @@ export function fileWarnings(mediaInfo, quality) {
   if (HEVC_LIKE.test(codec)) w.push(`already ${codec.toUpperCase() === 'X265' ? 'HEVC' : codec}`)
   const height = Number(String(mediaInfo?.resolution || '').split('x')[1]) || 0
   if (height > 1600 || /2160/.test(quality || '')) w.push('4K')
-  if (mediaInfo?.videoDynamicRange || mediaInfo?.videoDynamicRangeType) w.push(`HDR (${mediaInfo.videoDynamicRangeType || 'HDR'}: metadata may not survive)`)
   return w
 }
 
 /**
+ * The kind of HDR a file is, or null. HDR is never re-encoded: hevc_nvenc drops the
+ * Dolby Vision, HDR10+ and brightness data, so colors go wrong on some devices.
+ * The sidecar checks the file itself too, in case the *arr has it wrong.
+ */
+export function hdrKind(mediaInfo) {
+  return mediaInfo?.videoDynamicRangeType || mediaInfo?.videoDynamicRange || null
+}
+
+/**
  * Every file a Reclaim item covers: a movie's file, a whole series, or one season.
- * → [{ arrPath, path, size, label, codec, warnings, kind, episodeFileId? }]
+ * → [{ arrPath, path, size, label, codec, warnings, hdr, kind, episodeFileId? }]
  */
 export async function filesFor(item, target, server) {
   const base = trim(target.svc.url)
@@ -114,6 +122,7 @@ export async function filesFor(item, target, server) {
       label: `${m.title}${m.year ? ` (${m.year})` : ''}`,
       codec: f.mediaInfo?.videoCodec ?? null,
       warnings: fileWarnings(f.mediaInfo, f.quality?.quality?.name),
+      hdr: hdrKind(f.mediaInfo),
       kind: 'movie',
     }]
   }
@@ -130,6 +139,7 @@ export async function filesFor(item, target, server) {
       label: `${series.title} · ${String(f.relativePath || f.path).split('/').pop()}`,
       codec: f.mediaInfo?.videoCodec ?? null,
       warnings: fileWarnings(f.mediaInfo, f.quality?.quality?.name),
+      hdr: hdrKind(f.mediaInfo),
       kind: 'tv',
       episodeFileId: f.id,
     }))

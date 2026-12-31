@@ -7,8 +7,8 @@ import { encoderServer, sidecar, filesFor, CQ_PRESETS, encodeSweep, startBatch, 
 
 // GPU re-encode (see server/encode.js and scripts/encode-sidecar.py).
 //   GET    /status           is an encoder configured, and its jobs
-//   POST   /preview          { items } → the files they cover, with warnings
-//   POST   /queue            { items, cq?: { movie, tv } } → queue every file
+//   POST   /preview          { items } → the files they cover, with warnings (hdr set = won't be queued)
+//   POST   /queue            { items, cq?: { movie, tv } } → queue every file that isn't HDR
 //   POST   /jobs/:id/cancel
 //   POST   /pause            { mode: 'now' | 'after' } → hold the queue (now = freeze the running job too)
 //   POST   /resume
@@ -37,6 +37,12 @@ async function resolveItems(config, server, items) {
     }
   }
   return { files: out.slice(0, MAX_FILES), truncated: out.length > MAX_FILES, errors }
+}
+
+/** What may be re-encoded: everything but HDR (see hdrKind in server/encode.js). */
+export function queueable(all) {
+  const files = all.filter((f) => !f.hdr)
+  return { files, skippedHdr: all.length - files.length }
 }
 
 const validCq = (n, fallback) => (Number.isInteger(Number(n)) && Number(n) >= 15 && Number(n) <= 40 ? Number(n) : fallback)
@@ -92,7 +98,8 @@ export default async function encodeRoutes(fastify) {
     let queued = 0
     const errors = [...resolved.errors]
     const jobIds = [], labels = []
-    for (const f of resolved.files) {
+    const { files, skippedHdr } = queueable(resolved.files)
+    for (const f of files) {
       try {
         const job = await sidecar(server, '/jobs', {
           method: 'POST',
@@ -105,7 +112,7 @@ export default async function encodeRoutes(fastify) {
       }
     }
     const batch = startBatch(jobIds, labels)
-    return { queued, errors, truncated: resolved.truncated, batch: batch?.id ?? null }
+    return { queued, skippedHdr, errors, truncated: resolved.truncated, batch: batch?.id ?? null }
   })
 
   fastify.get('/track-cleanup', async () => ({ enabled: trackCleanupEnabled(), recent: recentTrackCleanups() }))

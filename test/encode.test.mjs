@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mapPath, fileWarnings, encoderServer, filesFor } from '../server/encode.js'
+import { mapPath, fileWarnings, hdrKind, encoderServer, filesFor } from '../server/encode.js'
 import { mockFetch } from './helpers.mjs'
 
 const server = { host: 'gpu', encodePort: 8768, encodeToken: 't' }
@@ -15,13 +15,19 @@ test('mapPath refuses paths outside the mapping, including look-alike prefixes',
   assert.throws(() => mapPath('/elsewhere/a.mkv', server), /isn't under/)
 })
 
-test('fileWarnings flags HEVC, 4K and HDR', () => {
+test('fileWarnings flags HEVC and 4K', () => {
   assert.deepEqual(fileWarnings({ videoCodec: 'x264', resolution: '1920x1080' }, 'WEBDL-1080p'), [])
   assert.deepEqual(fileWarnings({ videoCodec: 'x265' }), ['already HEVC'])
   assert.deepEqual(fileWarnings({ videoCodec: 'AV1' }), ['already AV1'])
   assert.deepEqual(fileWarnings({ resolution: '3840x2160' }), ['4K'])
   assert.deepEqual(fileWarnings({}, 'Bluray-2160p'), ['4K'])
-  assert.match(fileWarnings({ videoDynamicRangeType: 'DV HDR10' }).join(), /HDR \(DV HDR10/)
+})
+
+test('hdrKind names every kind of HDR and leaves SDR alone', () => {
+  assert.equal(hdrKind({ videoDynamicRange: 'HDR', videoDynamicRangeType: 'DV HDR10' }), 'DV HDR10')
+  assert.equal(hdrKind({ videoDynamicRange: 'HDR', videoDynamicRangeType: '' }), 'HDR')
+  assert.equal(hdrKind({ videoDynamicRange: '', videoDynamicRangeType: '' }), null)
+  assert.equal(hdrKind(undefined), null)
 })
 
 test('encoderServer picks the first server with a port and token', () => {
@@ -44,6 +50,11 @@ test('filesFor: a movie gives its one file, mapped, with warnings', async (t) =>
   assert.equal(files[0].label, 'Heat (1995)')
   assert.equal(files[0].kind, 'movie')
   assert.equal(m.calls[0].headers['X-Api-Key'], 'k')
+})
+
+test('queue skips HDR files and queues the rest', async () => {
+  const { queueable } = await import('../server/routes/encode.js')
+  assert.deepEqual(queueable([{ label: 'a', hdr: null }, { label: 'b', hdr: 'HDR10' }]), { files: [{ label: 'a', hdr: null }], skippedHdr: 1 })
 })
 
 test('filesFor: a movie with no file gives nothing', async (t) => {

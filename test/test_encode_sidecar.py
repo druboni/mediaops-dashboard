@@ -176,9 +176,9 @@ class Replace(Base):
 class Run(Base):
     """The whole job with the encode step stubbed to write an output of a chosen size."""
 
-    def run_job(self, src_size, out_size, out_info=None, encode_error=None):
+    def run_job(self, src_size, out_size, out_info=None, encode_error=None, src_info=None):
         src = write(os.path.join(self.dir, "Show S01E01.mkv"), src_size)
-        sc.probe = lambda path: out_info if path.endswith("out.mkv") and out_info else info()
+        sc.probe = lambda path: out_info if path.endswith("out.mkv") and out_info else src_info or info()
 
         def fake_encode(job, s, dst, i, ext):
             if encode_error:
@@ -211,6 +211,25 @@ class Run(Base):
         job, src = self.run_job(4 * 1024 * 1024, 2 * 1024 * 1024, out_info=info(codec="hevc", audio=0))
         self.assertEqual(job["status"], "failed")
         self.assertEqual(os.path.getsize(src), 4 * 1024 * 1024)
+
+    def test_hdr_is_skipped_before_encoding(self):
+        cases = {
+            "Dolby Vision": {"side_data_list": [{"dv_profile": 5}]},
+            "HDR": {"color_transfer": "smpte2084"},
+            "HLG HDR": {"color_transfer": "arib-std-b67"},
+        }
+        for kind, extra in cases.items():
+            src_info = info()
+            src_info["video"][0].update(extra)
+            job, src = self.run_job(4 * 1024 * 1024, 0, encode_error=AssertionError("encoded HDR"), src_info=src_info)
+            self.assertEqual(job["status"], "skipped", kind)
+            self.assertTrue(job["error"].startswith(kind + ":"), job["error"])
+            self.assertEqual(os.path.getsize(src), 4 * 1024 * 1024)
+
+    def test_sdr_4k_is_not_hdr(self):
+        i = info()
+        i["video"][0].update(color_transfer="bt709", width=3840, height=2160)
+        self.assertIsNone(sc.hdr_kind(i))
 
     def test_cancel_keeps_the_original(self):
         job, src = self.run_job(4 * 1024 * 1024, 0, encode_error=sc.Cancelled())

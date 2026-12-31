@@ -351,6 +351,23 @@ def probe(path):
     }
 
 
+HDR_TRANSFERS = {"smpte2084": "HDR", "arib-std-b67": "HLG HDR"}
+
+
+def hdr_kind(info):
+    """What kind of HDR the picture is, or None. hevc_nvenc drops the Dolby Vision, HDR10+
+    and brightness data, which leaves colors that look right on some devices only."""
+    v = info["video"][0]
+    side = v.get("side_data_list") or []
+    if any("dv_profile" in d for d in side):
+        return "Dolby Vision"
+    if v.get("color_transfer") in HDR_TRANSFERS:
+        return HDR_TRANSFERS[v["color_transfer"]]
+    if any(d.get("side_data_type") == "Mastering display metadata" for d in side):
+        return "HDR"
+    return None
+
+
 # ── Steps ──────────────────────────────────────────────────────────────────
 
 def copy_with_progress(job, src, dst, phase):
@@ -491,6 +508,14 @@ def run(job):
         orig_size = src_stat.st_size
         ext = os.path.splitext(src)[1].lower()
         update(job, origSize=orig_size, started=now())
+
+        # Before the copy, and from the file itself: MediaOps goes by what the *arr says.
+        src_info = probe(src)
+        hdr = hdr_kind(src_info) if src_info["video"] else None
+        if hdr:
+            update(job, status="skipped", progress=None, speed=None, eta=None, finished=now(),
+                   error=f"{hdr}: re-encoding would damage its colors; kept the original")
+            return
 
         free = shutil.disk_usage(WORK).free
         need = orig_size * 2 + HEADROOM

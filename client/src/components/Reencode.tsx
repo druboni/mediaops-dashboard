@@ -68,6 +68,7 @@ interface PreviewFile {
   size: number
   codec: string | null
   warnings: string[]
+  hdr: string | null
   kind: 'movie' | 'tv'
 }
 
@@ -125,7 +126,8 @@ export function ReencodeDialog({
       .catch((e) => setLoadError(e.response?.data?.error ?? e.message))
   }, [frozen])
 
-  const files = preview?.files ?? []
+  const files = (preview?.files ?? []).filter((f) => !f.hdr)
+  const hdrFiles = (preview?.files ?? []).filter((f) => f.hdr)
   const total = files.reduce((s, f) => s + f.size, 0)
   const warned = files.filter((f) => f.warnings.length)
   const hasMovies = files.some((f) => f.kind === 'movie')
@@ -172,8 +174,23 @@ export function ReencodeDialog({
               <p className="text-sm text-gray-300">
                 <span className="text-white font-semibold">{files.length}</span> file{files.length === 1 ? '' : 's'},{' '}
                 <span className="text-white font-semibold">{formatBytes(total)}</span>
-                {preview.truncated && <span className="text-amber-400"> (capped at {files.length}; run the rest after)</span>}
+                {preview.truncated && <span className="text-amber-400"> (capped at {preview.files.length}; run the rest after)</span>}
               </p>
+
+              {hdrFiles.length > 0 && (
+                <div className="bg-gray-800/50 border border-gray-700 rounded-lg px-3 py-2">
+                  <p className="text-xs text-gray-300 font-medium mb-1">
+                    {hdrFiles.length} HDR file{hdrFiles.length === 1 ? '' : 's'} will be skipped: re-encoding would damage the colors
+                  </p>
+                  <ul className="text-xs text-gray-400 space-y-0.5 max-h-32 overflow-y-auto">
+                    {hdrFiles.slice(0, 50).map((f) => (
+                      <li key={f.path} className="truncate">
+                        {f.label} <span className="text-gray-500">— {f.hdr}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {warned.length > 0 && (
                 <div className="bg-amber-900/20 border border-amber-900/60 rounded-lg px-3 py-2">
