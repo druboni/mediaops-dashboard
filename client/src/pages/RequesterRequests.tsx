@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { useConfig } from '../store/config'
 import api from '../services/api'
 
@@ -198,13 +198,14 @@ export default function RequesterRequests({ app }: { app: App }) {
     <div className={`p-4 sm:p-6 transition-all duration-200 ${current ? 'sm:pr-[436px]' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <h1 className="text-2xl font-bold text-white">{cfg.title}</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={app === 'music' ? 'Artist, album or user' : 'Title, author or user'}
             className="text-sm bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-white placeholder-gray-600 w-48 sm:w-64"
           />
+          {app === 'music' && <SearchAllAgain base={base} count={all.filter((r) => r.status === 'processing').length} onChanged={refresh} />}
           <button onClick={refresh} className="text-xs px-3 py-1.5 rounded bg-gray-800 text-gray-300 hover:text-white border border-gray-700">Refresh</button>
         </div>
       </div>
@@ -281,6 +282,59 @@ export default function RequesterRequests({ app }: { app: App }) {
 
       {current && <DetailPanel app={app} base={base} r={current} onClose={() => setSelected(null)} onChanged={refresh} />}
     </div>
+  )
+}
+
+// "Search again" for every request in progress, one at a time so Lidarr isn't
+// flooded. The requester skips albums that are complete or already downloading.
+function SearchAllAgain({ base, count, onChanged }: { base: string; count: number; onChanged: () => void }) {
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const key = ['requester', 'music', 'search-all']
+  // Keeps the button off if you leave the page mid-run and come back.
+  const running = useIsMutating({ mutationKey: key }) > 0
+  const run = useMutation({
+    mutationKey: key,
+    mutationFn: async () => {
+      // Asked for separately: the full list stops at the newest 200 requests.
+      const active = (await api.get<Req[]>(`${base}/requests`, { params: { filter: 'active' } })).data
+        .filter((r) => r.status === 'processing')
+      let albums = 0
+      const failed: string[] = []
+      for (const [i, r] of active.entries()) {
+        setProgress({ done: i, total: active.length })
+        try {
+          albums += (await api.post<{ searched: number }>(`${base}/requests/${r.id}/search`, {})).data.searched
+        } catch (e) {
+          failed.push(`${r.artistName ?? 'Unknown'} (${errorText(e)})`)
+        }
+      }
+      return { albums, requests: active.length, failed }
+    },
+    onSettled: () => { setProgress(null); onChanged() },
+  })
+  const d = run.data
+
+  return (
+    <>
+      <button
+        disabled={running || !count}
+        onClick={() => run.mutate()}
+        title="Search again for every request in progress. Albums already in the library or downloading are skipped."
+        className="text-xs px-3 py-1.5 rounded bg-blue-700 hover:bg-blue-600 text-white transition-colors disabled:opacity-50"
+      >
+        {running ? (progress ? `Searching ${progress.done + 1} of ${progress.total}…` : 'Searching…') : `Search all again${count ? ` (${count})` : ''}`}
+      </button>
+      {!running && (run.error || d) && (
+        <p className={`order-last w-0 min-w-full text-xs sm:text-right ${run.error || d?.failed.length ? 'text-red-400' : 'text-green-400'}`}>
+          {run.error ? errorText(run.error) : d && (
+            <>
+              {d.albums ? `Searching for ${d.albums} album${d.albums === 1 ? '' : 's'} across ${d.requests} request${d.requests === 1 ? '' : 's'}.` : 'No missing albums to search for.'}
+              {d.failed.length > 0 && ` Couldn't search: ${d.failed.join(', ')}`}
+            </>
+          )}
+        </p>
+      )}
+    </>
   )
 }
 
